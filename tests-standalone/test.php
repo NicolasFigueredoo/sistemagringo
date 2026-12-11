@@ -1,10 +1,11 @@
 <?php
 require __DIR__ . '/../app/Services/Precios.php';
+require __DIR__ . '/../app/Services/Atributos.php';
 require __DIR__ . '/../app/Services/Matcher.php';
 require __DIR__ . '/../app/Services/LectorLista.php';
 require __DIR__ . '/../app/Services/LectorListaIA.php';
 
-use App\Services\{Precios, Matcher, LectorLista, LectorListaIA};
+use App\Services\{Precios, Atributos, Matcher, LectorLista, LectorListaIA};
 
 $fallas = 0;
 function ok($cond, $msg) { global $fallas; echo ($cond ? "  ✓ " : "  ✗ ") . $msg . "\n"; if (!$cond) $fallas++; }
@@ -101,6 +102,50 @@ ok($r['match'] === 'codigo' && $r['odoo_product_id'] === 30, "código de barras 
 $mp = new Matcher([['id' => 20, 'nombre' => 'POXIPOL gris 108G/70ML 10 MIN', 'barcode' => null, 'default_code' => 'ST00118']]);
 $r = $mp->buscar(null, 'ST00118-POXIPOL', 'Met. 10 MIN. 108G / 70ML');
 ok($r['match'] === 'codigo' && $r['odoo_product_id'] === 20, "código con la marca pegada ('ST00118-POXIPOL' = 'ST00118') -> verde");
+
+echo "Atributos (mechas):\n";
+$a = Atributos::extraer('C/U EZETA MAX MECHA A/RAP 1.00 MM');
+ok($a && $a['tipo'] === 'ACERO RAPIDO' && $a['marca'] === 'EZETA' && $a['diametro'] == 1.0 && $a['variantes'] === ['MAX'], "Sibon A/RAP 1.00 MM: " . json_encode($a));
+$a = Atributos::extraer('mecha 1.00 mm acero rapido N');
+ok($a && $a['tipo'] === 'ACERO RAPIDO' && $a['diametro'] == 1.0 && !$a['marca'] && !$a['variantes'], "Odoo 'acero rapido N': " . json_encode($a));
+ok(Atributos::extraer('mecha 6,50 mm acero rapido *')['diametro'] == 6.5, "6,50 mm = 6.5");
+ok(Atributos::extraer('MECHA A/RAP Ø 6.5')['diametro'] == 6.5, "Ø 6.5 = 6.5");
+$a = Atributos::extraer('mecha widia 10*25');
+ok($a && $a['tipo'] === 'WIDIA' && $a['diametro'] == 10.0 && $a['largo'] == 250.0, "widia 10*25 = Ø10 largo 250: " . json_encode($a));
+$b = Atributos::extraer('C/U NEIKE MECHA WIDIA COMUN 10 MM LARGA 250');
+ok($b && $b['largo'] == 250.0 && !$b['variantes'], "WIDIA COMUN 10 MM LARGA 250: " . json_encode($b));
+ok(Atributos::comparar($a, $b) !== null, "widia 10*25 = NEIKE 10 LARGA 250");
+$s1 = Atributos::extraer('MECHA SDS PLUS 10 X 160 MM');
+$s2 = Atributos::extraer('mecha sds+ 10x350');
+ok($s1 && $s1['tipo'] === 'SDS PLUS' && $s1['largo'] == 160.0 && $s2['largo'] == 350.0 && Atributos::comparar($s1, $s2) === null, "SDS 10x160 ≠ 10x350");
+ok(Atributos::extraer('mecha sds 14 x 40 cm')['largo'] == 400.0, "14 x 40 cm = largo 400");
+ok(Atributos::extraer('MECHA A/RAP 1/2')['diametro'] == 12.7, "1/2 pulgada = 12.7 mm");
+ok(Atributos::extraer('JUEGO MECHAS A/RAP 13 PIEZAS') === null, "un juego no es una mecha");
+ok(Atributos::extraer('MECHA MADERA 3 PUNTAS 8 MM')['diametro'] == 8.0, "'3 PUNTAS' no es la medida");
+ok(Atributos::extraer('DESTORNILLADOR PHILLIPS 6 MM') === null, "otra familia: no se interpreta");
+ok(Atributos::extraer('MECHA EZETA 6 MM') === null, "sin tipo: no se interpreta");
+ok(Atributos::comparar(Atributos::extraer('EZETA MECHA WIDIA 6 MM'), Atributos::extraer('NEIKE MECHA WIDIA 6 MM')) === null, "EZETA ≠ NEIKE");
+
+$cat = [
+    ['id' => 50, 'nombre' => 'mecha 1.00 mm acero rapido N', 'barcode' => null, 'default_code' => '12143', 'costo' => 3874],
+    ['id' => 51, 'nombre' => 'mecha 1.50 mm acero rapido',   'barcode' => null, 'default_code' => null,    'costo' => 4100],
+    ['id' => 52, 'nombre' => 'mecha widia 6 mm',             'barcode' => null, 'default_code' => null,    'costo' => 2000],
+    ['id' => 53, 'nombre' => 'mecha conica 5 mm',            'barcode' => null, 'default_code' => null,    'costo' => 2666],
+    ['id' => 54, 'nombre' => 'mecha 6.50 mm acero rapido',   'barcode' => null, 'default_code' => null,    'costo' => 9000],
+    ['id' => 55, 'nombre' => 'mecha 6,5 mm acero rapido +',  'barcode' => null, 'default_code' => null,    'costo' => 9300],
+];
+$mm = new Matcher($cat);
+$r = $mm->buscar(null, '1549-01', 'C/U EZETA MAX MECHA A/RAP 1.00 MM', [], 3873);
+ok($r['match'] === 'nombre' && $r['odoo_product_id'] === 50 && str_contains($r['motivo'], 'precio'), "EZETA MAX 1.00 -> 'mecha 1.00 mm acero rapido' por tipo+medida+precio ({$r['puntaje']} pts)");
+$r = $mm->buscar(null, '1550-01', 'C/U EZETA MECHA A/RAP 1.00 MM', [], 1900);
+ok($r['odoo_product_id'] === 50 && $r['puntaje'] < 80, "la línea común también cae ahí pero con menos puntaje ({$r['puntaje']})");
+$r = $mm->buscar(null, null, 'C/U EZETA MECHA A/RAP 2.00 MM', [], 4000);
+ok($r['odoo_product_id'] === null && !array_filter($r['candidatos'], fn ($c) => in_array($c['id'], [50, 51])), "2 mm no existe -> no propone la de 1 ni la de 1.5");
+$r = $mm->buscar(null, null, 'C/U EZETA MECHA CONICA 5 MM', [], 205653);
+ok($r['match'] === 'parecido' && $r['candidatos'][0]['id'] === 53 && str_contains($r['candidatos'][0]['motivo'], 'muy distinto'), "cónica 5 mm con precio 77 veces más: solo para elegir");
+$r = $mm->buscar(null, null, 'C/U EZETA MECHA A/RAP 6.50 MM', [], 9100);
+ok($r['match'] === 'parecido' && count($r['candidatos']) === 2, "dos productos de 6.5 mm en Odoo -> elegir cuál");
+ok(in_array('1', Matcher::tokens(Matcher::normalizar('mecha 1.00 mm'))), "texto: '1.00' = '1'");
 
 echo "Descuentos encadenados:\n";
 ok(Precios::descuento('50+13') == 56.5, "50+13 = 56,5%");

@@ -16,7 +16,7 @@ class CatalogoLocal
     public static function actualizar(OdooClient $odoo, string $conexion): array
     {
         $cats = $odoo->searchRead('product.category', [], ['id', 'complete_name']);
-        $prods = $odoo->searchReadTodo('product.product', [['active', '=', true]], self::CAMPOS_PRODUCTO);
+        $prods = $odoo->searchReadTodo('product.product', [['active', '=', true]], $odoo->camposProducto());
         self::guardar($conexion, $cats, $prods);
         return [count($cats), count($prods)];
     }
@@ -47,13 +47,14 @@ class CatalogoLocal
                     'nombre_norm'     => mb_substr(Matcher::normalizar((string) $p['name']), 0, 250),
                     'barcode'         => ($p['barcode'] ?? false) ?: null,
                     'default_code'    => ($p['default_code'] ?? false) ?: null,
+                    'ncm'             => self::ncm($p),
                     'costo'           => $p['standard_price'] ?? 0,
                     'precio'          => $p['list_price'] ?? 0,
                     'categ_id'        => $m2o($p['categ_id'] ?? null),
                     'product_tmpl_id' => $m2o($p['product_tmpl_id'] ?? null),
                     'created_at'      => $ahora,
                     'updated_at'      => $ahora,
-                ], $chunk), ['id'], ['nombre', 'nombre_norm', 'barcode', 'default_code', 'costo', 'precio', 'categ_id', 'product_tmpl_id', 'updated_at']);
+                ], $chunk), ['id'], ['nombre', 'nombre_norm', 'barcode', 'default_code', 'ncm', 'costo', 'precio', 'categ_id', 'product_tmpl_id', 'updated_at']);
             }
             if ($prods) {
                 // whereNotIn con miles de ids supera el límite de SQLite: se borran los que no vinieron, de a tandas
@@ -62,6 +63,13 @@ class CatalogoLocal
                 foreach (array_chunk($sobran, 500) as $ids) $db->table('odoo_productos')->whereIn('id', $ids)->delete();
             }
         });
+    }
+
+    /** NCM leído de Odoo (se usa como segundo código), o null. */
+    public static function ncm(array $p): ?string
+    {
+        $v = trim((string) (($p[OdooClient::CAMPO_NCM] ?? false) ?: ''));
+        return $v === '' ? null : mb_substr($v, 0, 250);
     }
 
     /**

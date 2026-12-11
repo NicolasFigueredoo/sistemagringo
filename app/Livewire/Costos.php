@@ -120,7 +120,7 @@ class Costos extends Component
             $q->where(function ($w) use ($txt) {
                 $w->where(function ($n) use ($txt) {
                     foreach (Matcher::tokens(Matcher::normalizar($txt)) as $t) $n->where('nombre_norm', 'like', '%' . $t . '%');
-                })->orWhere('barcode', $txt)->orWhere('default_code', 'like', $txt . '%');
+                })->orWhere('barcode', $txt)->orWhere('default_code', 'like', $txt . '%')->orWhere('ncm', 'like', $txt . '%');
             });
         }
         $productos = $q->orderByRaw($this->estado === 'faltan' ? 'odoo_productos.nombre' : 'fecha_costo DESC, odoo_productos.nombre')->paginate(50);

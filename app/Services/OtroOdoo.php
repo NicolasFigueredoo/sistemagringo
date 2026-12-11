@@ -76,7 +76,7 @@ class OtroOdoo
             ->when($partner, fn ($q) => $q->where('partner_id', $partner))
             ->toBase()->get();
         return $this->matcher = new Matcher(
-            $this->productos()->select('id', 'nombre', 'barcode', 'default_code')->toBase()->cursor(),
+            $this->productos()->select('id', 'nombre', 'barcode', 'default_code', 'ncm')->toBase()->cursor(),
             [],
             $codigos,
             (bool) $partner

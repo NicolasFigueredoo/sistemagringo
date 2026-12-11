@@ -21,7 +21,7 @@ Cada asociación que el cliente confirma a mano queda guardada (por proveedor + 
 ## Prioridad de los %
 
 1. El precio escrito a mano en la revisión.
-2. La **categoría de Odoo** del producto (sección *Categorías*, o el bloque *Por categoría* con "Recordar").
+2. La **categoría de Odoo** del producto (pantalla *Viejo → Nuevo*, o el bloque *Por categoría* con "Recordar").
 3. El proveedor (ganancia habitual) y el descuento general de la carga.
 
 "Ganancia % para todos" pisa todo lo anterior en esa carga.
@@ -81,7 +81,7 @@ php artisan odoo:sincronizar
 | `app/Services/Precios.php` | Cuentas: costo, venta, IVA, redondeo, números en formato argentino |
 | `app/Services/Procesador.php` | Arma la carga, aplica reglas por categoría y escribe en Odoo / deshace |
 | `app/Services/OdooClient.php` | JSON-RPC con API key |
-| `app/Livewire/*` | Pantallas: Cargar lista, Revisar, Categorías, Historial |
+| `app/Livewire/*` | Pantallas: Cargar lista, Revisar, Costos, Historial, Viejo → Nuevo |
 | `tests-standalone/test.php` | Pruebas de la lógica sin Laravel: `php tests-standalone/test.php` |
 
 ## Probado con

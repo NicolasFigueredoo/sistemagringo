@@ -1,7 +1,6 @@
 <?php
 
 use App\Http\Controllers\LoginController;
-use App\Livewire\Categorias;
 use App\Livewire\Costos;
 use App\Livewire\Historial;
 use App\Livewire\Odoos;
@@ -29,7 +28,6 @@ Route::middleware('auth')->group(function () {
         $ruta = $carga->fotos[$n] ?? abort(404);
         return Storage::disk('local')->response($ruta);
     })->name('carga.foto');
-    Route::get('/categorias', Categorias::class)->name('categorias');
     Route::get('/costos', Costos::class)->name('costos');
     Route::get('/historial', Historial::class)->name('historial');
     // Odoo viejo → Odoo nuevo: sincronizar todo, comparar categorías, aplicar % de venta

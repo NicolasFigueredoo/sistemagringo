@@ -10,10 +10,13 @@ namespace App\Services;
  *   2. mapeo     -> ya se asoció a mano antes                (se aplica solo)
  *   3. codigo    -> código del proveedor cargado en Odoo, o  (se aplica solo)
  *                   referencia interna (default_code) única, o
+ *                   NCM de Odoo único (se usa como segundo código, si la referencia no está), o
  *                   código escrito entre paréntesis en el nombre: "TORNILLO PERFORANTE (P-324-234)"
  *                   (código suelto en el nombre, "ALICATE BAHCO 2101g-180d": como nombre, hay que tildarlo)
  *   4. nombre    -> nombre idéntico normalizado, único       (hay que tildarlo)
  *                   o código suelto que coincide (descripción, otras columnas, código corto)
+ *   4b. atributos -> mismo tipo + medida (+ largo, marca), desempata el precio: "C/U EZETA MAX MECHA A/RAP 1.00 MM"
+ *                   = "mecha 1.00 mm acero rapido N". Uno claro: hay que tildarlo; varios: hay que elegir
  *   5. parecido  -> hasta 3 candidatos para elegir           (hay que elegir)
  *   6. ninguno
  *   (ignorado -> la última vez se eligió "no hacer nada" para ese renglón)
@@ -32,6 +35,8 @@ class Matcher
     private array $porBarcode = [];
     /** @var array<string,int[]> codigoClave(default_code o barcode corto) => ids */
     private array $porCodigo = [];
+    /** @var array<string,int[]> codigoClave(NCM de Odoo, usado como segundo código) => ids */
+    private array $porNcm = [];
     /** @var array<string,int[]> codigoClave(código del proveedor en Odoo) => ids */
     private array $porCodigoProv = [];
     /** @var array<string,int[]> codigoClave(código de barras corto de Odoo, "1253") => ids */
@@ -46,11 +51,13 @@ class Matcher
     private array $porNombre = [];
     /** @var array<string,int[]> token => ids (índice invertido) */
     private array $porToken = [];
+    /** @var array<string,int[]> "familia|tipo" (Atributos) => ids */
+    private array $porTipo = [];
     /** @var array<int,array> id => producto */
     private array $productos = [];
 
     /**
-     * @param iterable<array{id:int,nombre:string,barcode:?string,default_code:?string}> $catalogo
+     * @param iterable<array{id:int,nombre:string,barcode:?string,default_code:?string,costo?:float,categoria?:?string}> $catalogo
      * @param array<string,int> $mapeos clave => odoo_product_id (del proveedor)
      * @param iterable<array{codigo:string,product_id:int}> $codigosProveedor códigos del proveedor en Odoo
      * @param bool $proveedorSeguro false = son códigos de cualquier proveedor (no se sabe cuál es en Odoo): hay que confirmar
@@ -62,7 +69,10 @@ class Matcher
             $id = (int) $p['id'];
             $norm = self::normalizar($p['nombre']);
             $tokens = self::tokens($norm);
-            $this->productos[$id] = ['id' => $id, 'nombre' => $p['nombre'], 'norm' => $norm, 'tokens' => $tokens];
+            $attr = Atributos::extraer($p['nombre'], $p['categoria'] ?? null);
+            $this->productos[$id] = ['id' => $id, 'nombre' => $p['nombre'], 'norm' => $norm, 'tokens' => $tokens,
+                'attr' => $attr, 'costo' => (float) ($p['costo'] ?? 0)];
+            if ($attr) $this->porTipo[$attr['familia'] . '|' . $attr['tipo']][] = $id;
 
             if ($b = self::limpiarCodigo($p['barcode'] ?? null)) {
                 $this->porBarcode[$b] = $id;
@@ -70,6 +80,7 @@ class Matcher
                 if (strlen($b) < 8 && ($k = self::codigoClave($b))) $this->porBarcodeCorto[$k][] = $id;
             }
             if ($k = self::codigoClave($p['default_code'] ?? null)) $this->porCodigo[$k][] = $id;
+            if ($k = self::codigoClave($p['ncm'] ?? null)) $this->porNcm[$k][] = $id;
             // referencia con texto de más ("7800dm-15 ex s 15"): la primera palabra también es el código
             $primera = preg_split('/\s+/', trim((string) ($p['default_code'] ?? '')))[0] ?? '';
             if ($primera !== trim((string) ($p['default_code'] ?? '')) && preg_match('/\d/', $primera) && ($k1 = self::codigoClave($primera)) && strlen($k1) >= 4) {
@@ -95,9 +106,10 @@ class Matcher
 
     /**
      * @param string[] $otrosCodigos posibles códigos sacados de otras columnas o del principio de la descripción
-     * @return array{match:string, odoo_product_id:?int, odoo_nombre:?string, candidatos:array}
+     * @param float|null $costo costo del renglón (con descuentos, sin IVA): desempata entre productos de la misma medida
+     * @return array{match:string, odoo_product_id:?int, odoo_nombre:?string, candidatos:array, motivo?:string, puntaje?:int}
      */
-    public function buscar(?string $barcode, ?string $codigo, ?string $nombre, array $otrosCodigos = []): array
+    public function buscar(?string $barcode, ?string $codigo, ?string $nombre, array $otrosCodigos = [], ?float $costo = null): array
     {
         $barcode = self::limpiarCodigo($barcode);
         $codigo = self::limpiarCodigo($codigo);
@@ -132,6 +144,10 @@ class Matcher
             if ($id = self::unico($this->porCodigo[$k] ?? [])) return $this->resultado(self::codigoFuerte($k) ? 'codigo' : 'nombre', $id);
         }
         foreach ($principales as $k) {
+            // el NCM de Odoo se usa como segundo código: solo si la referencia no lo encontró
+            if ($id = self::unico($this->porNcm[$k] ?? [])) return $this->resultado(self::codigoFuerte($k) ? 'codigo' : 'nombre', $id);
+        }
+        foreach ($principales as $k) {
             // código de barras corto inventado en Odoo ("1253"): otro proveedor puede usar el mismo número
             // para otra cosa, así que el nombre tiene que parecerse; si no comparte ninguna palabra no se propone
             if (!($id = self::unico($this->porBarcodeCorto[$k] ?? []))) continue;
@@ -143,7 +159,7 @@ class Matcher
         // "ST00118-POXIPOL": el proveedor le agrega la marca al código; probar cada parte con letras y números
         foreach ([$codigo, $barcode] as $c) {
             foreach (self::partesCodigo($c) as $k) {
-                $id = self::unico($this->porCodigoProv[$k] ?? []) ?? self::unico($this->porCodigo[$k] ?? []);
+                $id = self::unico($this->porCodigoProv[$k] ?? []) ?? self::unico($this->porCodigo[$k] ?? []) ?? self::unico($this->porNcm[$k] ?? []);
                 if ($id) return $this->resultado('codigo', $id);
             }
         }
@@ -159,7 +175,7 @@ class Matcher
 
         foreach ($otros as $k) {
             if (!self::codigoFuerte($k)) continue;
-            $id = self::unico($this->porCodigoProv[$k] ?? []) ?? self::unico($this->porCodigo[$k] ?? []);
+            $id = self::unico($this->porCodigoProv[$k] ?? []) ?? self::unico($this->porCodigo[$k] ?? []) ?? self::unico($this->porNcm[$k] ?? []);
             if ($id) return $this->resultado('nombre', $id);
         }
         // código suelto dentro del nombre de Odoo ("ALICATE BAHCO 2101g-180d"): puede ser casualidad, se confirma a mano
@@ -193,8 +209,13 @@ class Matcher
             return $this->resultado('nombre', $ids[0]);
         }
 
-        // 5. parecidos
+        // 4b. mismo tipo y medida (mechas: "A/RAP 1.00 MM" = "1.00 mm acero rapido")
+        $attr = Atributos::extraer($nombre);
+        if ($attr && ($r = $this->porAtributos($attr, $costo))) return $r;
+
+        // 5. parecidos (si se sabe qué es, sin los de otro tipo u otra medida: una mecha de 6 no es la de 8)
         $candidatos = $this->parecidos($norm, 3);
+        if ($attr) $candidatos = array_values(array_filter($candidatos, fn ($c) => !Atributos::distintos($attr, $this->productos[$c['id']]['attr'])));
         if ($candidatos) {
             return ['match' => 'parecido', 'odoo_product_id' => null, 'odoo_nombre' => null, 'candidatos' => $candidatos];
         }
@@ -245,6 +266,7 @@ class Matcher
             $k = $c['clave'];
             // 2. referencia interna, código del proveedor en Odoo o "(código)" en el nombre
             $ref = array_values(array_unique(array_merge($this->porCodigoProv[$k] ?? [], $this->porCodigo[$k] ?? [], $this->porCodigoNombre[$k] ?? [])));
+            if (!$ref) $ref = array_values(array_unique($this->porNcm[$k] ?? []));   // el NCM, como segundo código
             if (count($ref) === 1 && !isset($varios[$ref[0]])) {
                 $comparte = $this->comparte($ref[0], $palabras, $marca);
                 // seguro solo si además comparte una palabra o la marca ("10-30-51 ARCO" no es "bocallave 5mm")
@@ -310,6 +332,33 @@ class Matcher
             $r['candidatos'] = $this->ordenarCandidatos(array_column($r['candidatos'], 'id'), $palabras, $norm, $marca);
         }
         return $r;
+    }
+
+    /**
+     * Productos con el mismo tipo y la misma medida, ordenados por puntaje (Atributos::comparar): el precio desempata.
+     * Uno que se despega por 10 puntos o más -> "nombre" (se propone, hay que tildarlo; el resto queda de alternativa);
+     * si no, "parecido" para elegir. null = ningún producto de Odoo tiene ese tipo y medida.
+     */
+    public function porAtributos(array $attr, ?float $costo = null): ?array
+    {
+        $cands = [];
+        foreach ($this->porTipo[$attr['familia'] . '|' . $attr['tipo']] ?? [] as $id) {
+            $p = $this->productos[$id];
+            $c = Atributos::comparar($attr, $p['attr'], $costo, $p['costo']);
+            if ($c) $cands[] = ['id' => $id, 'nombre' => $p['nombre'], 'score' => $c['puntaje'] / 100] + $c;
+        }
+        if (!$cands) return null;
+        // más puntaje primero; con el mismo puntaje, el de precio más cercano
+        usort($cands, fn ($a, $b) => [$b['puntaje'], abs($a['dif'] ?? 999)] <=> [$a['puntaje'], abs($b['dif'] ?? 999)]);
+        $cands = array_slice($cands, 0, 5);
+
+        [$top, $seg] = [$cands[0], $cands[1] ?? null];
+        if ($top['puntaje'] >= 60 && (!$seg || $top['puntaje'] - $seg['puntaje'] >= 10)) {
+            return ['candidatos' => array_slice($cands, 1), 'motivo' => $top['motivo'], 'puntaje' => $top['puntaje']]
+                + $this->resultado('nombre', $top['id']);
+        }
+        return ['match' => 'parecido', 'odoo_product_id' => null, 'odoo_nombre' => null, 'candidatos' => $cands,
+            'motivo' => $top['motivo'], 'puntaje' => $top['puntaje']];
     }
 
     /** Código sin las 1 a 3 letras de variante del final ("MTG519AR" -> "MTG519", "1446ARG" -> "1446"); null si no tiene. */
@@ -433,6 +482,8 @@ class Matcher
         $out = [];
         foreach (explode(' ', $norm) as $t) {
             if ($t === '' || in_array($t, self::STOP, true)) continue;
+            // "2.50" = "2.5", "1.00" = "1" (con tres decimales puede ser de miles: "1.000" no se toca)
+            if (preg_match('/^\d+\.\d{1,2}$/', $t)) $t = rtrim(rtrim($t, '0'), '.');
             if (strlen($t) < 2 && !ctype_digit($t)) continue;
             $out[$t] = true;
         }

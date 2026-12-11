@@ -141,7 +141,7 @@ class OdooClient
         $kw = $context ? ['context' => $context] : [];
         $total = (int) $this->call($model, 'search_count', [$domain], $kw);
         if ($total === 0) return [];
-        $paginas = array_map(fn ($o) => [[$domain], ['fields' => $fields, 'offset' => $o, 'limit' => $lote, 'order' => 'id'] + $kw], range(0, $total - 1, $lote));
+        $paginas = array_map(fn ($o) => [[$domain], ['fields' => $fields, 'offset' => $o, 'limit' => $lote, 'order' => 'id'] + $kw], range(0, intdiv($total - 1, $lote) * $lote, $lote));
         $filas = [];
         foreach ($this->callMany($model, 'search_read', $paginas, $paralelo) as $r) {
             if ($r instanceof \Throwable) throw $r;
@@ -260,6 +260,17 @@ class OdooClient
     {
         $f = $this->call($model, 'fields_get', [$campos], ['attributes' => ['type']]);
         return array_values(array_filter($campos, fn ($c) => isset($f[$c])));
+    }
+
+    /** Campo NCM de la localización argentina: se usa como segundo código del producto. */
+    public const CAMPO_NCM = 'l10n_ar_ncm_code';
+
+    private ?array $camposProducto = null;
+
+    /** Campos de product.product para el catálogo local; el NCM solo si este Odoo lo tiene. */
+    public function camposProducto(): array
+    {
+        return $this->camposProducto ??= array_merge(CatalogoLocal::CAMPOS_PRODUCTO, $this->camposExistentes('product.product', [self::CAMPO_NCM]));
     }
 
     public function read(string $model, array $ids, array $fields): array

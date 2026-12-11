@@ -71,7 +71,7 @@ class Procesador
             $rows = $this->odoo->searchRead(
                 'product.product',
                 [['active', '=', true]],
-                ['id', 'name', 'barcode', 'default_code', 'standard_price', 'list_price', 'categ_id', 'product_tmpl_id'],
+                $this->odoo->camposProducto(),
                 $offset,
                 $lote
             );
@@ -85,6 +85,7 @@ class Procesador
                     'nombre_norm'  => mb_substr(Matcher::normalizar($p['name']), 0, 250),
                     'barcode'      => $p['barcode'] ?: null,
                     'default_code' => $p['default_code'] ?: null,
+                    'ncm'          => CatalogoLocal::ncm($p),
                     'costo'        => $p['standard_price'] ?? 0,
                     'precio'       => $p['list_price'] ?? 0,
                     'categ_id'     => is_array($p['categ_id']) ? $p['categ_id'][0] : null,   // many2one = [id, nombre]
@@ -95,7 +96,7 @@ class Procesador
             }
             DB::transaction(function () use ($datos) {
                 foreach (array_chunk($datos, 500) as $chunk) {
-                    OdooProducto::upsert($chunk, ['id'], ['nombre', 'nombre_norm', 'barcode', 'default_code', 'costo', 'precio', 'categ_id', 'product_tmpl_id', 'updated_at']);
+                    OdooProducto::upsert($chunk, ['id'], ['nombre', 'nombre_norm', 'barcode', 'default_code', 'ncm', 'costo', 'precio', 'categ_id', 'product_tmpl_id', 'updated_at']);
                 }
             });
 
@@ -298,7 +299,11 @@ class Procesador
             ->when($prov->odoo_partner_id, fn ($q) => $q->where('partner_id', $prov->odoo_partner_id))
             ->toBase()->get();
         $matcher = new Matcher(
-            OdooProducto::query()->select('id', 'nombre', 'barcode', 'default_code')->toBase()->cursor(),
+            // costo y categoría: para cruzar por tipo + medida y desempatar por precio (la categoría suele decir la marca)
+            OdooProducto::query()->leftJoin('categorias', 'categorias.id', '=', 'odoo_productos.categ_id')
+                ->select('odoo_productos.id', 'odoo_productos.nombre', 'odoo_productos.barcode', 'odoo_productos.default_code', 'odoo_productos.ncm',
+                    'odoo_productos.costo', 'categorias.nombre as categoria')
+                ->toBase()->cursor(),
             $mapeos,
             $codigosProv,
             (bool) $prov->odoo_partner_id
@@ -329,11 +334,13 @@ class Procesador
                 if (!$precio || $precio <= 0) continue;            // títulos, subtotales, etc.
                 if (!$barcode && !$codigo && !$nombre) continue;
 
-                $m = $sysvent
-                    ? $matcher->buscarSysvent((string) $codigo, $r['descripcion'], $r['fabricante'], $r['rubro'], $datosCarga['marca'] ?? null)
-                    : $matcher->buscar($barcode, $codigo, $nombre, $r['extras']);
                 $moneda = $r['moneda'] ?? null;
                 $sinCotizacion = $moneda && $moneda !== 'ARS' && !(float) ($datosCarga[$moneda === 'USD' ? 'cotizacion_dolar' : 'cotizacion_euro'] ?? 0);
+                // costo aproximado (descuento general, sin IVA) para comparar con el costo de Odoo
+                $costo = $sinCotizacion ? null : Precios::costo((float) $precio, (float) $carga->descuento, (bool) $carga->iva_incluido, (bool) $carga->agregar_iva);
+                $m = $sysvent
+                    ? $matcher->buscarSysvent((string) $codigo, $r['descripcion'], $r['fabricante'], $r['rubro'], $datosCarga['marca'] ?? null)
+                    : $matcher->buscar($barcode, $codigo, $nombre, $r['extras'], $costo);
 
                 $items[] = [
                     'carga_id'        => $carga->id,
@@ -356,12 +363,14 @@ class Procesador
                     'rubro'           => isset($r['rubro']) ? mb_substr($r['rubro'], 0, 120) : null,
                     'moneda'          => $moneda,
                     'precio_origen'   => $r['precio_origen'] ?? null,
+                    'motivo'          => isset($m['motivo']) ? mb_substr($m['motivo'], 0, 120) : null,
+                    'puntaje'         => $m['puntaje'] ?? null,
                     'created_at'      => now(),
                     'updated_at'      => now(),
                 ];
             }
 
-            if ($sysvent) $items = self::sinRepetidos($items);
+            $items = $sysvent ? self::sinRepetidos($items) : self::unoPorProducto($items);
             foreach (array_chunk($items, 500) as $chunk) {
                 CargaItem::insert($chunk);
             }
@@ -396,6 +405,34 @@ class Procesador
             foreach ($indices as $i) {
                 $items[$i]['match'] = 'nombre';
                 $items[$i]['seleccionado'] = false;
+            }
+        }
+        return $items;
+    }
+
+    /**
+     * Dos renglones propuestos por tipo + medida para el mismo producto ("EZETA MAX MECHA A/RAP 1.00 MM" y
+     * "EZETA MECHA A/RAP 1.00 MM" -> "mecha 1.00 mm acero rapido"): se lo queda el de más puntaje (el de precio
+     * más parecido); el otro pasa a "elegir", con ese producto como primera opción. Con empate, los dos a elegir.
+     */
+    private static function unoPorProducto(array $items): array
+    {
+        $porProducto = [];
+        foreach ($items as $i => $it) {
+            if ($it['match'] === 'nombre' && $it['puntaje'] !== null) $porProducto[$it['odoo_product_id']][] = $i;
+        }
+        foreach ($porProducto as $indices) {
+            if (count($indices) < 2) continue;
+            usort($indices, fn ($a, $b) => $items[$b]['puntaje'] <=> $items[$a]['puntaje']);
+            $ganador = $items[$indices[0]]['puntaje'] > $items[$indices[1]]['puntaje'] ? array_shift($indices) : null;
+            foreach ($indices as $i) {
+                $it = $items[$i];
+                $propio = ['id' => $it['odoo_product_id'], 'nombre' => $it['odoo_nombre'], 'score' => $it['puntaje'] / 100,
+                    'puntaje' => $it['puntaje'], 'motivo' => $it['motivo'] . ($ganador !== null ? ' (ya propuesto para otro renglón)' : '')];
+                $items[$i] = array_merge($it, [
+                    'match' => 'parecido', 'odoo_product_id' => null, 'odoo_nombre' => null, 'seleccionado' => false,
+                    'candidatos' => json_encode(array_merge([$propio], json_decode($it['candidatos'], true) ?: [])),
+                ]);
             }
         }
         return $items;

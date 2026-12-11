@@ -58,9 +58,9 @@ class SincronizarOdoos
         [$catsViejo, $mapCat] = $this->categorias();
 
         $this->paso('Leyendo productos de los dos Odoo');
-        $campos = array_merge(CatalogoLocal::CAMPOS_PRODUCTO, ['qty_available', 'uom_id']);
-        $pv = array_column($this->viejo->searchReadTodo('product.product', [['active', '=', true]], array_merge($campos, $this->tipoCamposViejo)), null, 'id');
-        $pn = array_column($this->nuevo->searchReadTodo('product.product', [['active', '=', true]], array_merge($campos, $this->tipoCamposNuevo)), null, 'id');
+        $extra = ['qty_available', 'uom_id'];
+        $pv = array_column($this->viejo->searchReadTodo('product.product', [['active', '=', true]], array_merge($this->viejo->camposProducto(), $extra, $this->tipoCamposViejo)), null, 'id');
+        $pn = array_column($this->nuevo->searchReadTodo('product.product', [['active', '=', true]], array_merge($this->nuevo->camposProducto(), $extra, $this->tipoCamposNuevo)), null, 'id');
         foreach ($pn as $p) if ($p['barcode']) $this->barcodesNuevo[trim($p['barcode'])] = $p['id'];   // código de barras => producto del nuevo
 
         $this->paso('Emparejando productos');

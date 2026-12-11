@@ -334,6 +334,11 @@
 
                     <td class="td-separado max-w-sm">
                         <span class="{{ $badge }}"><span class="dot {{ $dot }}"></span>{{ $txt }}</span>
+                        @if($it->motivo && in_array($it->match, ['nombre', 'parecido'], true))
+                            <span class="ml-1 inline-flex items-center rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600" title="Por qué se propone (puntaje de 0 a 100)">
+                                {{ $it->motivo }}@if($it->puntaje !== null && $it->match === 'nombre') · {{ $it->puntaje }} pts @endif
+                            </span>
+                        @endif
                         @if($it->odoo_product_id)
                             <div class="mt-1 font-medium text-slate-900">@if($dosOdoo)<span class="text-[11px] font-normal text-slate-500">{{ $esteNombre }}:</span> @endif{{ $it->odoo_nombre }}</div>
                             @if($it->guardar_codigo)
@@ -391,6 +396,11 @@
                                                 class="flex w-full items-center gap-2 rounded-md border border-slate-200 px-2.5 py-1.5 text-left text-xs text-slate-700 hover:border-brand-500 hover:bg-brand-50">
                                             <x-icon name="arrow-right" class="h-3 w-3 shrink-0 text-slate-400" />
                                             <span class="truncate">{{ $cand['nombre'] }}</span>
+                                            @isset($cand['motivo'])
+                                                <span class="ml-auto shrink-0 text-[11px] text-slate-400" title="Por qué se propone · costo en Odoo contra la lista">
+                                                    {{ $cand['motivo'] }}@if(isset($cand['dif'])) · <span class="{{ abs($cand['dif']) > 60 ? 'text-red-600' : '' }}">Odoo {{ $cand['dif'] > 0 ? '+' : '' }}{{ $cand['dif'] }}%</span>@endif
+                                                </span>
+                                            @endisset
                                         </button>
                                     @endforeach
                                     <div class="mt-1 flex flex-wrap items-center gap-2 sm:gap-3">

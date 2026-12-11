@@ -16,7 +16,6 @@
             ['subir', 'Cargar lista', 'file', ['subir', 'revisar']],
             ['subir.factura', 'Cargar factura', 'camera', ['subir.factura']],
             ['costos', 'Costos', 'check', ['costos']],
-            ['categorias', 'Categorías', 'folder', ['categorias']],
             ['historial', 'Historial', 'clock', ['historial']],
             ['odoos', 'Viejo → Nuevo', 'database', ['odoos']],
         ];
