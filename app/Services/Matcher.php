@@ -79,8 +79,9 @@ class Matcher
                 // códigos de barra cortos ("12445") son en realidad códigos internos
                 if (strlen($b) < 8 && ($k = self::codigoClave($b))) $this->porBarcodeCorto[$k][] = $id;
             }
-            if ($k = self::codigoClave($p['default_code'] ?? null)) $this->porCodigo[$k][] = $id;
-            if ($k = self::codigoClave($p['ncm'] ?? null)) $this->porNcm[$k][] = $id;
+            // "1049 / 034099": un código por proveedor en la misma referencia (o en el NCM): vale cada uno
+            foreach (self::codigosVarios($p['default_code'] ?? null) as $k) $this->porCodigo[$k][] = $id;
+            foreach (self::codigosVarios($p['ncm'] ?? null) as $k) $this->porNcm[$k][] = $id;
             // referencia con texto de más ("7800dm-15 ex s 15"): la primera palabra también es el código
             $primera = preg_split('/\s+/', trim((string) ($p['default_code'] ?? '')))[0] ?? '';
             if ($primera !== trim((string) ($p['default_code'] ?? '')) && preg_match('/\d/', $primera) && ($k1 = self::codigoClave($primera)) && strlen($k1) >= 4) {
@@ -563,6 +564,27 @@ class Matcher
             if ($k && strlen($k) >= 4 && preg_match('/[A-Z]/', $k) && preg_match('/\d/', $k)) $out[] = $k;
         }
         return $out;
+    }
+
+    /**
+     * Claves de una referencia que puede traer varios códigos: el texto entero y, si viene separado por "/" o espacios
+     * ("1049 / 034099", "1049/034099", "1049/ 034099", "1049 034099"), cada código por su lado.
+     * Si alguna parte con números es muy corta ("3/8", "1/2"), es una medida y no se separa.
+     * @return string[]
+     */
+    public static function codigosVarios(?string $c): array
+    {
+        $entero = self::codigoClave($c);
+        if (!$entero) return [];
+        $out = [$entero];
+        foreach (['#\s*/\s*#', '#\s+#'] as $sep) {
+            $partes = array_values(array_filter(preg_split($sep, trim((string) $c)), fn ($x) => preg_match('/\d/', $x)));
+            if (count($partes) < 2) continue;
+            $claves = array_map(self::codigoClave(...), $partes);
+            if (in_array(null, $claves, true) || min(array_map('strlen', $claves)) < 3) continue;
+            array_push($out, ...$claves);
+        }
+        return array_values(array_unique($out));
     }
 
     /** Código con suficiente información para no coincidir por casualidad: tiene letras o 4+ dígitos. */

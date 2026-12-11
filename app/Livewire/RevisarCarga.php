@@ -458,7 +458,7 @@ class RevisarCarga extends Component
                 });
             }
             // el texto tal cual en el nombre: códigos escritos ahí, como "(P-324-234)" en Bahco
-            $w->orWhere('barcode', $txt)->orWhere('default_code', 'like', $txt . '%')->orWhere('ncm', 'like', $txt . '%')->orWhere('nombre', 'like', '%' . $txt . '%');
+            $w->orWhere('barcode', $txt)->orWhere('default_code', 'like', '%' . $txt . '%')->orWhere('ncm', 'like', '%' . $txt . '%')->orWhere('nombre', 'like', '%' . $txt . '%');
             if ($k = Matcher::codigoClave($txt)) {
                 $w->orWhereIn('id', CodigoProveedor::where('codigo', $k)->select('product_id'));
             }

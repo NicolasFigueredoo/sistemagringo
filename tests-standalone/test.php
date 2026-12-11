@@ -103,6 +103,25 @@ $mp = new Matcher([['id' => 20, 'nombre' => 'POXIPOL gris 108G/70ML 10 MIN', 'ba
 $r = $mp->buscar(null, 'ST00118-POXIPOL', 'Met. 10 MIN. 108G / 70ML');
 ok($r['match'] === 'codigo' && $r['odoo_product_id'] === 20, "código con la marca pegada ('ST00118-POXIPOL' = 'ST00118') -> verde");
 
+// referencia con un código por proveedor: "1049 / 034099", con o sin espacios, o sin la barra
+$mv = new Matcher([
+    ['id' => 40, 'nombre' => 'CANILLA ESFERICA 1/2', 'barcode' => null, 'default_code' => '1049 / 034099'],
+    ['id' => 41, 'nombre' => 'CODO PVC 40',          'barcode' => null, 'default_code' => '2077/ 551200'],
+    ['id' => 42, 'nombre' => 'TEE PVC 50',           'barcode' => null, 'default_code' => '3088/661300'],
+    ['id' => 43, 'nombre' => 'CUPLA PVC 63',         'barcode' => null, 'default_code' => '4099 771400'],
+    ['id' => 44, 'nombre' => 'NIPLE 3/4',            'barcode' => null, 'default_code' => 'NP-3/4'],
+    ['id' => 45, 'nombre' => 'LLAVE DE PASO 1"',     'barcode' => null, 'default_code' => 'LP-1', 'ncm' => '5512 / 088123'],
+]);
+foreach ([['1049', 40], ['034099', 40], ['34099', 40], ['2077', 41], ['551200', 41], ['3088', 42], ['661300', 42], ['4099', 43], ['771400', 43]] as [$cod, $id]) {
+    $r = $mv->buscar(null, $cod, 'X');
+    ok($r['match'] === 'codigo' && $r['odoo_product_id'] === $id, "referencia con dos códigos: '$cod' encuentra el producto $id");
+}
+ok(Matcher::codigosVarios('NP-3/4') === ['NP34'], "una medida ('NP-3/4') no se separa en códigos");
+$r = $mv->buscar(null, '088123', 'X');
+ok($r['match'] === 'codigo' && $r['odoo_product_id'] === 45, "NCM como segundo código (también con dos códigos)");
+$r = $mv->buscar(null, 'LP-1', 'X');
+ok($r['match'] === 'codigo' && $r['odoo_product_id'] === 45, "la referencia sigue teniendo prioridad");
+
 echo "Atributos (mechas):\n";
 $a = Atributos::extraer('C/U EZETA MAX MECHA A/RAP 1.00 MM');
 ok($a && $a['tipo'] === 'ACERO RAPIDO' && $a['marca'] === 'EZETA' && $a['diametro'] == 1.0 && $a['variantes'] === ['MAX'], "Sibon A/RAP 1.00 MM: " . json_encode($a));
