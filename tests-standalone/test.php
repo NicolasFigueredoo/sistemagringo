@@ -122,6 +122,15 @@ ok($r['match'] === 'codigo' && $r['odoo_product_id'] === 45, "NCM como segundo c
 $r = $mv->buscar(null, 'LP-1', 'X');
 ok($r['match'] === 'codigo' && $r['odoo_product_id'] === 45, "la referencia sigue teniendo prioridad");
 
+// la misma referencia en dos productos: no se elige solo, pero se ofrecen los dos (primero el de nombre parecido)
+$md = new Matcher([
+    ['id' => 50, 'nombre' => 'MANGUERA RIEGO 1/2 x 25M', 'barcode' => null, 'default_code' => '1616'],
+    ['id' => 51, 'nombre' => 'ROCIADOR PLASTICO',        'barcode' => null, 'default_code' => '1616 / 0450'],
+    ['id' => 52, 'nombre' => 'BALDE 10L',                'barcode' => null, 'default_code' => '9999'],
+]);
+$r = $md->buscar(null, '1616', 'ROCIADOR PLAST');
+ok($r['match'] === 'parecido' && array_slice(array_column($r['candidatos'], 'id'), 0, 2) === [51, 50], "referencia repetida en dos productos -> se ofrecen los dos para elegir");
+
 echo "Atributos (mechas):\n";
 $a = Atributos::extraer('C/U EZETA MAX MECHA A/RAP 1.00 MM');
 ok($a && $a['tipo'] === 'ACERO RAPIDO' && $a['marca'] === 'EZETA' && $a['diametro'] == 1.0 && $a['variantes'] === ['MAX'], "Sibon A/RAP 1.00 MM: " . json_encode($a));

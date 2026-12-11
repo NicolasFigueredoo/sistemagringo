@@ -26,6 +26,10 @@ return [
     // Para volver a usarlo: ODOO_NUEVO_PAUSADO=false en el .env
     'nuevo_pausado' => (bool) env('ODOO_NUEVO_PAUSADO', true),
 
+    // Contra qué Odoo trabajan las pantallas de siempre (listas, facturas, costos, historial): viejo | nuevo.
+    // Por defecto "viejo": el Odoo VIEJO y su base local (database/viejo.sqlite). El día del cambio: ODOO_TRABAJAR_EN=nuevo en el .env.
+    'trabajar_en' => env('ODOO_TRABAJAR_EN', 'viejo') === 'nuevo' ? 'nuevo' : 'viejo',
+
     // ruta al ejecutable pdftotext (poppler)
     'pdftotext' => env('PDFTOTEXT_PATH', 'pdftotext'),
 ];

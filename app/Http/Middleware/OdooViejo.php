@@ -14,6 +14,7 @@ class OdooViejo
         // sistema nuevo en pausa: sus pantallas no se abren, se vuelve al inicio
         if (Instancia::nuevoPausado()) return redirect()->route('subir');
         Instancia::usar(true);
+        Instancia::marcarPantallaViejo();
         return $next($request);
     }
 }

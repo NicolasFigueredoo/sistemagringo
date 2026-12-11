@@ -35,6 +35,8 @@ class Odoos extends Component
 
     public function mount(): void
     {
+        // por defecto, el % se aplica en el Odoo con el que se trabaja
+        $this->destino = Instancia::trabajaEnViejo() ? 'viejo' : 'nuevo';
         // arranca con la ganancia ya guardada de cada categoría (primero la del nuevo, que es la que usan las listas)
         foreach ($this->filas() as $f) {
             $m = $f['nuevo']['margen'] ?? $f['viejo']['margen'] ?? null;

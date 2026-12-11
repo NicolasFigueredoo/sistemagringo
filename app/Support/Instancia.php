@@ -21,6 +21,7 @@ class Instancia
 
         config([
             'database.principal'                     => $principal,
+            'session.connection'                     => config('session.connection') ?: $principal,
             'queue.connections.database.connection'  => $principal,
             'cache.stores.database.connection'       => $principal,
             'cache.stores.database.lock_connection'  => $principal,
@@ -30,9 +31,33 @@ class Instancia
         DB::setDefaultConnection($viejo ? 'sqlite_viejo' : $principal);
     }
 
+    /** Las pantallas de siempre trabajan contra el Odoo viejo (ODOO_TRABAJAR_EN=viejo). */
+    public static function trabajaEnViejo(): bool
+    {
+        return (self::base()['trabajar_en'] ?? 'viejo') === 'viejo';
+    }
+
+    /** Deja elegido el Odoo con el que se trabaja (el de ODOO_TRABAJAR_EN). */
+    public static function inicio(): void
+    {
+        self::usar(self::trabajaEnViejo());
+    }
+
+    /** Se está usando el Odoo viejo y su base local (por ODOO_TRABAJAR_EN o por estar en una pantalla /viejo). */
     public static function esViejo(): bool
     {
         return (bool) config('odoo.es_viejo', false);
+    }
+
+    /** Pantallas /viejo (facturas en los dos Odoo): su menú y sus rutas "viejo.*". */
+    public static function pantallaViejo(): bool
+    {
+        return (bool) config('odoo.pantalla_viejo', false);
+    }
+
+    public static function marcarPantallaViejo(): void
+    {
+        config(['odoo.pantalla_viejo' => true]);
     }
 
     /** Configuración del Odoo nuevo tal como vino del .env (aunque ahora se esté usando el viejo). */
@@ -118,6 +143,6 @@ class Instancia
 
     public static function nombreRuta(string $nombre): string
     {
-        return self::esViejo() ? 'viejo.' . $nombre : $nombre;
+        return self::pantallaViejo() ? 'viejo.' . $nombre : $nombre;
     }
 }

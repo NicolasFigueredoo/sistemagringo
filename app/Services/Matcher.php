@@ -184,13 +184,28 @@ class Matcher
         // un número solo ("8172") en un producto sin ninguna palabra en común puede ser casualidad: va al final de las opciones
         [$porCodigoVarios, $dudosos] = [[], []];
         $palabras = self::tokens($norm);
+        // la misma referencia (o NCM, o código del proveedor) en 2 a 5 productos (variantes, "1616" y "1616 / 0450"):
+        // no se puede decidir solo, pero son esos: se ofrecen para elegir, primero los de nombre más parecido
+        foreach ($principales as $k) {
+            if (!self::codigoFuerte($k)) continue;
+            $ids = array_values(array_unique(array_merge($this->porCodigoProv[$k] ?? [], $this->porCodigo[$k] ?? [], $this->porNcm[$k] ?? [])));
+            if (count($ids) < 2 || count($ids) > 5) continue;
+            foreach ($ids as $id) {
+                $p = $this->productos[$id];
+                $porCodigoVarios[$id] = ['id' => $id, 'nombre' => $p['nombre'],
+                    'score' => 1.0, 'orden' => $norm === '' ? 0.0 : self::similitud($palabras, $p['tokens'], $norm, $p['norm'])];
+            }
+        }
+        uasort($porCodigoVarios, fn ($a, $b) => $b['orden'] <=> $a['orden']);
+        foreach ($porCodigoVarios as &$c) unset($c['orden']);
+        unset($c);
         foreach (array_unique(array_merge($principales, $enNombre)) as $k) {
             if (strlen($k) < 4) continue;
             $ids = array_values(array_unique($this->porCodigoSuelto[$k] ?? []));
             if (count($ids) > 5) continue;
             foreach ($ids as $id) {
                 $seguro = !ctype_digit($k) || !$palabras || array_intersect($palabras, $this->productos[$id]['tokens']);
-                if ($seguro && count($ids) === 1) return $this->resultado('nombre', $id);
+                if ($seguro && count($ids) === 1 && !$porCodigoVarios) return $this->resultado('nombre', $id);
                 ${$seguro ? 'porCodigoVarios' : 'dudosos'}[$id] = ['id' => $id, 'nombre' => $this->productos[$id]['nombre'], 'score' => 1.0];
             }
         }

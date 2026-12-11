@@ -25,12 +25,12 @@ class AplicarCarga implements ShouldQueue
 
     public function handle(): void
     {
-        // el mismo proceso de la cola atiende a los dos Odoo: cada tarea elige el suyo y al terminar vuelve al nuevo
+        // el mismo proceso de la cola atiende a los dos Odoo: cada tarea elige el suyo y al terminar vuelve al de siempre
         Instancia::usar($this->viejo);
         try {
             $this->aplicar();
         } finally {
-            Instancia::usar(false);
+            Instancia::inicio();
         }
     }
 
