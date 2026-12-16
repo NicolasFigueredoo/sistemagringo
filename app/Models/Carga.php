@@ -32,15 +32,22 @@ class Carga extends Model
         return $this->tipo === 'factura';
     }
 
-    /** Lista o factura de un proveedor: solo actualiza el costo (y el stock); la venta no se toca */
+    /** Suba de costo de una categoría (%): "costo" solo cambia el costo; "costo_venta" también recalcula la venta */
+    public function getEsSubaCostoAttribute(): bool
+    {
+        return in_array($this->tipo, ['costo', 'costo_venta'], true);
+    }
+
+    /** Lista o factura de un proveedor, o suba de costo sin tocar la venta: solo actualiza el costo (y el stock) */
     public function getSoloCostoAttribute(): bool
     {
-        return !$this->es_ajuste;
+        return !$this->es_ajuste || $this->tipo === 'costo';
     }
 
     public function getTituloAttribute(): string
     {
         return match (true) {
+            $this->es_suba_costo         => 'Suba de costo: ' . ($this->categoria?->nombre ?? '—'),
             $this->categoria_id !== null => 'Ajuste de categoría: ' . ($this->categoria?->nombre ?? '—'),
             $this->es_ajuste             => 'Reajuste general',
             default                      => $this->proveedor?->nombre ?? '—',

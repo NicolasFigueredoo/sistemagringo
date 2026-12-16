@@ -175,7 +175,7 @@
         <div class="card-header flex-wrap">
             <div>
                 <h2 class="card-title">Categorías y porcentaje de venta</h2>
-                <p class="mt-0.5 text-sm text-slate-500">Precio de venta = costo × (1 + %). Los productos sin costo no se tocan.</p>
+                <p class="mt-0.5 text-sm text-slate-500">Precio de venta = costo × (1 + %). Los productos sin costo no se tocan. <b class="font-medium text-slate-600">Subir costo</b>: sube el costo un % en el {{ \App\Support\Instancia::nombreEste() }} y te deja revisarlo antes (queda en el Historial, con Deshacer).</p>
             </div>
         </div>
 
@@ -237,6 +237,7 @@
                         <th class="!text-right">Nuevo</th>
                         <th class="!text-center">% venta</th>
                         <th class="w-px"></th>
+                        <th class="!text-center">Subir costo</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -278,9 +279,19 @@
                                 Aplicar
                             </button>
                         </td>
+                        <td class="td-half !align-middle" data-label="Subir costo">
+                            <div class="flex items-center justify-center gap-2 max-md:justify-start">
+                                <div class="relative w-20">
+                                    <input type="text" inputmode="decimal" placeholder="ej. 8" wire:model="subaCosto.{{ $f['id'] }}" wire:keydown.enter="prepararSuba('{{ $f['id'] }}')"
+                                           class="input pr-7 text-center">
+                                    <span class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400">%</span>
+                                </div>
+                                <button wire:click="prepararSuba('{{ $f['id'] }}')" class="btn-secondary !px-3" title="Sube el costo de los productos de esta categoría en el {{ \App\Support\Instancia::nombreEste() }}">Subir</button>
+                            </div>
+                        </td>
                     </tr>
                 @empty
-                    <tr><td colspan="5" class="!py-14 text-center text-sm text-slate-500">
+                    <tr><td colspan="6" class="!py-14 text-center text-sm text-slate-500">
                         @if($buscar !== '' || $filtro !== 'todas' || $soloConProductos)
                             No hay categorías con ese filtro.
                         @else
@@ -292,4 +303,45 @@
             </table>
         </div>
     </div>
+
+    {{-- Subir costo: pregunta si también sube la venta y con qué % --}}
+    @if($subaFila)
+    @php $subaPct = trim((string) ($subaCosto[$subaId] ?? '')); @endphp
+    <div class="fixed inset-0 z-40 !mt-0 flex items-start justify-center overflow-y-auto bg-slate-900/30 sm:px-4 sm:py-10" wire:click.self="cancelarSuba">
+        <div class="min-h-full w-full max-w-lg bg-white shadow-xl sm:min-h-0 sm:overflow-hidden sm:rounded-lg sm:border sm:border-slate-200">
+            <div class="flex items-start justify-between gap-4 border-b border-slate-200 px-4 py-4 sm:px-5">
+                <div class="min-w-0">
+                    <div class="text-xs font-medium text-slate-500">Subir costo · {{ \App\Support\Instancia::nombreEste() }}</div>
+                    <h3 class="mt-0.5 text-base font-semibold text-slate-900">{{ $subaFila['nombre'] }}</h3>
+                    <p class="mt-1 text-sm text-slate-600">El costo de sus productos sube un <b>{{ $subaPct }}%</b> (1.000 → {{ number_format(1000 * (1 + ((float) str_replace(',', '.', $subaPct)) / 100), 0, ',', '.') }}).</p>
+                </div>
+                <button wire:click="cancelarSuba" class="btn-ghost shrink-0 px-1.5 py-1.5"><x-icon name="x" /></button>
+            </div>
+            <form wire:submit="crearSuba" class="space-y-4 p-4 sm:p-5">
+                <label class="flex items-center gap-2 text-sm font-medium text-slate-800">
+                    <input wire:model.live="subaVenta" type="checkbox" class="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500">
+                    ¿Subir también el precio de venta?
+                </label>
+                @if($subaVenta)
+                <div>
+                    <label class="label">Ganancia sobre el costo nuevo</label>
+                    <div class="relative w-32">
+                        <input wire:model="subaMargen" type="text" inputmode="decimal" placeholder="ej. 55" class="input pr-7 text-center" autofocus>
+                        <span class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400">%</span>
+                    </div>
+                    <p class="mt-1 text-xs text-slate-500">Venta = costo nuevo + este %. Redondeo: el de arriba ({{ $redondeo ? 'a $' . $redondeo : 'sin redondear' }}).</p>
+                </div>
+                @else
+                <p class="text-sm text-slate-500">Solo cambia el costo: el precio de venta queda como está.</p>
+                @endif
+                <p class="text-xs text-slate-500">No se escribe nada todavía: se abre la revisión con cada producto (antes y después), y recién al tocar «Actualizar en Odoo» se aplica. Queda en el Historial con Deshacer.</p>
+                <div class="flex justify-end gap-2">
+                    <button type="button" wire:click="cancelarSuba" class="btn-secondary">Cancelar</button>
+                    <button type="submit" class="btn-primary" wire:loading.attr="disabled" wire:target="crearSuba">Ver los productos</button>
+                </div>
+            </form>
+        </div>
+    </div>
+    @endif
+    <x-cargando target="crearSuba" texto="Leyendo los costos de Odoo…" />
 </div>

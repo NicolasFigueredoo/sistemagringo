@@ -526,9 +526,87 @@ class Procesador
         return [$carga, $salteados];
     }
 
-    /** Campos que se escriben en Odoo: un ajuste solo cambia la venta; una lista o factura, solo el costo. */
+    /**
+     * Arma una carga para revisar que sube el costo de los productos de la categoría un $pct %.
+     * Con $margen, la venta se recalcula: costo nuevo + $margen % (sin IVA). Sin $margen, la venta queda como está.
+     * Los productos sin costo en Odoo se saltean. Devuelve [carga, salteados].
+     */
+    public function crearSubaCosto(Categoria $cat, float $pct, ?float $margen, int $redondeo = 0): array
+    {
+        @set_time_limit(0);
+        $productos = OdooProducto::where('categ_id', $cat->id)->orderBy('nombre')->get(['id', 'nombre', 'barcode', 'default_code', 'categ_id']);
+
+        // costo y precio actuales, leídos de Odoo (el catálogo local puede estar viejo)
+        $actual = [];
+        foreach ($productos->chunk(2000) as $chunk) {
+            foreach ($this->odoo->read('product.product', $chunk->pluck('id')->values()->all(), ['standard_price', 'list_price']) as $a) {
+                $actual[$a['id']] = $a;
+            }
+        }
+
+        $items = [];
+        $salteados = 0;
+        foreach ($productos as $p) {
+            $a = $actual[$p->id] ?? null;
+            $costo = round((float) ($a['standard_price'] ?? 0), 2);
+            if (!$a || $costo <= 0) { $salteados++; continue; }   // sin costo: no hay nada que subir
+            $nuevo = round($costo * (1 + $pct / 100), 2);
+            $precio = (float) $a['list_price'];
+
+            $items[] = [
+                'fila'            => count($items) + 1,
+                'barcode'         => $p->barcode,
+                'codigo'          => $p->default_code,
+                'nombre'          => $p->nombre,
+                'precio_lista'    => $nuevo,
+                'categoria_id'    => $p->categ_id,
+                'descuento'       => 0,
+                'costo_nuevo'     => $nuevo,
+                'costo_manual'    => true,   // el costo ya es el final: que nada lo recalcule
+                'match'           => 'categoria',
+                'candidatos'      => json_encode([]),
+                'odoo_product_id' => $p->id,
+                'odoo_nombre'     => $p->nombre,
+                'costo_anterior'  => $a['standard_price'],
+                'precio_anterior' => $precio,
+                'margen'          => $margen ?? Precios::margenDesdePrecio($nuevo, $precio, false),
+                'precio_nuevo'    => $margen !== null ? Precios::venta($nuevo, $margen, false, $redondeo) : $precio,
+                'seleccionado'    => true,
+                'created_at'      => now(),
+                'updated_at'      => now(),
+            ];
+        }
+
+        $txt = fn ($v) => rtrim(rtrim(number_format($v, 2, ',', ''), '0'), ',');
+        $carga = DB::transaction(function () use ($cat, $pct, $margen, $redondeo, $items, $txt) {
+            $carga = Carga::create([
+                'proveedor_id' => null,
+                'categoria_id' => $cat->id,
+                'tipo'         => $margen !== null ? 'costo_venta' : 'costo',
+                'archivo'      => 'Costo +' . $txt($pct) . '%' . ($margen !== null ? ' · venta = costo + ' . $txt($margen) . '%' : ' · la venta no cambia'),
+                'descuento'    => 0,
+                'iva_incluido' => false,
+                'sumar_iva'    => false,
+                'redondeo'     => $redondeo,
+            ]);
+            foreach (array_chunk($items, 500) as $chunk) {
+                CargaItem::insert(array_map(fn ($it) => $it + ['carga_id' => $carga->id], $chunk));
+            }
+            return $carga;
+        });
+
+        return [$carga, $salteados];
+    }
+
+    /**
+     * Campos que se escriben en Odoo: un ajuste solo cambia la venta; una lista o factura, solo el costo;
+     * una suba de costo, el costo (y la venta si se eligió recalcularla).
+     */
     private function camposOdoo(Carga $carga, $costo, $precio): array
     {
+        if ($carga->es_suba_costo) {
+            return ['standard_price' => (float) $costo] + ($carga->tipo === 'costo_venta' ? ['list_price' => (float) $precio] : []);
+        }
         return $carga->es_ajuste ? ['list_price' => (float) $precio] : ['standard_price' => (float) $costo];
     }
 

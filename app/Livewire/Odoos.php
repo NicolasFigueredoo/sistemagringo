@@ -5,7 +5,9 @@ namespace App\Livewire;
 use App\Jobs\TareaOdoos;
 use App\Services\CatalogoLocal;
 use App\Services\OdooClient;
+use App\Models\Categoria;
 use App\Services\Precios;
+use App\Services\Procesador;
 use App\Support\Instancia;
 use App\Support\Progreso;
 use Illuminate\Support\Facades\DB;
@@ -30,6 +32,12 @@ class Odoos extends Component
     public int $redondeo = 0;
     /** id corto de la categoría => % escrito */
     public array $pct = [];
+    /** id corto de la categoría => % que sube el costo */
+    public array $subaCosto = [];
+    /** ventana "Subir costo": categoría elegida, si también sube la venta y con qué % */
+    public ?string $subaId = null;
+    public bool $subaVenta = true;
+    public string $subaMargen = '';
     public ?string $mensaje = null;
     public ?string $error = null;
 
@@ -101,6 +109,71 @@ class Odoos extends Component
             return;
         }
         self::correr(new TareaOdoos('porcentaje', ['porcentajes' => $porcentajes, 'destinos' => $destinos, 'redondeo' => in_array($this->redondeo, [0, 10, 50, 100], true) ? $this->redondeo : 0]));
+    }
+
+    /** "Subir costo" de una categoría: valida el % y abre la ventana que pregunta por la venta. */
+    public function prepararSuba(string $id): void
+    {
+        $this->limpiar();
+        $f = $this->filas()[$id] ?? null;
+        if (!$f) return;
+        $v = Precios::numero(trim((string) ($this->subaCosto[$id] ?? '')));
+        if ($v === null || $v <= -100 || $v > 1000 || $v == 0) {
+            $this->error = "Escribí cuánto sube el costo de «{$f['nombre']}» (por ejemplo 8).";
+            return;
+        }
+        if (!self::categoriaLocal($f['clave'])) {
+            $this->error = "«{$f['nombre']}» no está en el " . Instancia::nombreEste() . '. Tocá «Actualizar listas».';
+            return;
+        }
+        $this->subaId = $id;
+        // la ganancia que ya tiene escrita (o guardada) la categoría; si no hay, que la escriba
+        $this->subaMargen = trim((string) ($this->pct[$id] ?? ''));
+        $this->subaVenta = $this->subaMargen !== '';
+    }
+
+    public function cancelarSuba(): void
+    {
+        $this->subaId = null;
+    }
+
+    /** Arma la carga con los costos subidos (y la venta, si se eligió) y abre la revisión. */
+    public function crearSuba()
+    {
+        $this->limpiar();
+        $f = $this->subaId ? ($this->filas()[$this->subaId] ?? null) : null;
+        $cat = $f ? self::categoriaLocal($f['clave']) : null;
+        if (!$cat) { $this->subaId = null; return; }
+        $pct = Precios::numero(trim((string) ($this->subaCosto[$this->subaId] ?? '')));
+        $margen = null;
+        if ($this->subaVenta) {
+            $margen = Precios::numero(trim($this->subaMargen));
+            if ($margen === null || $margen < 0 || $margen > 10000) {
+                $this->error = 'Escribí el % de ganancia para calcular la venta, o destildá «Subir también la venta».';
+                return;
+            }
+        }
+        try {
+            [$carga, $salteados] = (new Procesador(OdooClient::desdeConfig()))
+                ->crearSubaCosto($cat, (float) $pct, $margen, in_array($this->redondeo, [0, 10, 50, 100], true) ? $this->redondeo : 0);
+        } catch (\Throwable $e) {
+            report($e);
+            $this->error = 'No se pudo leer Odoo: ' . $e->getMessage();
+            return;
+        }
+        $this->subaId = null;
+        if ($carga->items()->count() === 0) {
+            $carga->delete();
+            $this->error = "«{$f['nombre']}» no tiene productos con costo cargado en Odoo" . ($salteados ? " ($salteados sin costo)." : '.');
+            return;
+        }
+        return $this->redirectRoute(Instancia::nombreRuta('revisar'), $carga, navigate: false);
+    }
+
+    /** La categoría de la base con la que se trabaja (la del Odoo de ODOO_TRABAJAR_EN), por nombre completo. */
+    private static function categoriaLocal(string $clave): ?Categoria
+    {
+        return Categoria::all()->first(fn ($c) => CatalogoLocal::claveCategoria($c->nombre) === $clave);
     }
 
     /** Vuelve a leer categorías y productos de los dos Odoo (solo lectura, en paralelo). */
@@ -222,6 +295,8 @@ class Odoos extends Component
         if ($esperando > 8 && PHP_SAPI === 'cli-server') Progreso::lanzarProceso();
         $sinProceso = $esperando > 75;
 
-        return view('livewire.odoos', compact('filas', 'stats', 'conPct', 'tarea', 'enCurso', 'sinProceso', 'pestanias', 'cuentas', 'leidas'));
+        $subaFila = $this->subaId ? ($todas[$this->subaId] ?? null) : null;
+
+        return view('livewire.odoos', compact('filas', 'stats', 'conPct', 'tarea', 'enCurso', 'sinProceso', 'pestanias', 'cuentas', 'leidas', 'subaFila'));
     }
 }
