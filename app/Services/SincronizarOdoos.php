@@ -45,8 +45,8 @@ class SincronizarOdoos
     }
 
     /**
-     * @param bool $limpiar además borra del nuevo las categorías que no están en el viejo y archiva
-     *                     los productos del nuevo que no tienen pareja en el viejo
+     * @param bool $limpiar antes borra todas las categorías del nuevo (se crean de cero las del viejo) y al final
+     *                     archiva los productos del nuevo que no tienen pareja en el viejo
      */
     public function ejecutar(bool $limpiar = false): array
     {
@@ -59,6 +59,7 @@ class SincronizarOdoos
         $this->tipoCamposViejo = $this->viejo->camposExistentes('product.product', ['type', 'is_storable', 'detailed_type', 'tracking']);
         $this->tipoCamposNuevo = $this->nuevo->camposExistentes('product.product', ['type', 'is_storable', 'detailed_type', 'tracking']);
 
+        if ($limpiar) $this->vaciarCategorias();
         $this->paso('Categorías');
         [$catsViejo, $mapCat] = $this->categorias();
 
@@ -76,7 +77,6 @@ class SincronizarOdoos
         $this->stock($pv, $pn, $pares, $creados);
         if ($limpiar) {
             $this->archivarSobrantes($pn, $pares);
-            $this->borrarCategoriasSobrantes($catsViejo);
             $this->resumen['limpio'] = true;
         }
 
@@ -432,47 +432,73 @@ class SincronizarOdoos
     }
 
     /**
-     * Borra del nuevo las categorías que no están en el viejo (por nombre completo). Antes pasa sus productos,
-     * también los archivados, a la categoría raíz ("All" / "Todos"): Odoo no deja borrar una categoría con productos.
+     * Deja el nuevo con una sola categoría, la raíz («All» de Odoo), para después crear las del viejo de cero:
+     *  - la raíz toma el nombre de la raíz del viejo, así las del viejo se cuelgan de ella
+     *  - todos los productos del nuevo (también los archivados) pasan a la raíz: Odoo no deja borrar una categoría con productos
+     *  - se borran todas las demás, de las más profundas a las de arriba
      */
-    private function borrarCategoriasSobrantes(array $catsViejo): void
+    private function vaciarCategorias(): void
     {
-        $this->paso('Borrando las categorías que no están en el viejo');
-        $enViejo = array_flip(array_map(fn ($c) => CatalogoLocal::claveCategoria($c['complete_name']), $catsViejo));
-        $raiz = null;
-        $sobran = [];
-        foreach ($this->nuevo->searchRead('product.category', [], ['id', 'complete_name']) as $c) {
-            $clave = CatalogoLocal::claveCategoria($c['complete_name']);
-            if ($clave === '*') $raiz ??= $c['id'];
-            if (!isset($enViejo[$clave])) $sobran[$c['id']] = $c['complete_name'];
-        }
-        if (!$sobran) return;
-        unset($sobran[$raiz]);
+        $this->paso('Borrando todas las categorías del nuevo');
+        $cats = $this->nuevo->searchRead('product.category', [], ['id', 'name', 'complete_name', 'parent_id']);
+        $raiz = self::raizPorXmlId($this->nuevo);
         if (!$raiz) {
-            $this->error('No se encontró la categoría raíz (All / Todos) del nuevo: no se borraron categorías.');
+            foreach ($cats as $c) if (CatalogoLocal::claveCategoria($c['complete_name']) === '*') { $raiz = $c['id']; break; }
+        }
+        if (!$raiz) {
+            $this->error('No se encontró la categoría principal («All») del nuevo: no se borraron categorías.');
             return;
         }
 
-        // sus productos (activos y archivados) pasan a la raíz
-        $tmpls = array_column($this->nuevo->searchReadTodo('product.template',
-            [['categ_id', 'in', array_keys($sobran)], ['active', 'in', [true, false]]], ['id']), 'id');
-        foreach (array_chunk($tmpls, 200) as $lote) {
-            foreach ($this->nuevo->writeMany('product.template', [[$lote, ['categ_id' => $raiz]]]) as $e) {
-                $this->error('Mover productos a la categoría raíz: ' . $e);
-            }
+        // la raíz se llama igual que la del viejo y queda arriba de todo
+        $raizViejo = self::raizPorXmlId($this->viejo);
+        $nombre = null;
+        if ($raizViejo) $nombre = $this->viejo->searchRead('product.category', [['id', '=', $raizViejo]], ['name'])[0]['name'] ?? null;
+        try {
+            $this->nuevo->call('product.category', 'write', [[$raiz], array_filter(['name' => $nombre, 'parent_id' => false], fn ($v) => $v !== null)]);
+        } catch (\Throwable $e) {
+            $this->error('Renombrar la categoría principal del nuevo: ' . $e->getMessage());
         }
 
-        // de las más profundas a las de arriba: cada una se borra cuando ya no tiene hijas
-        uasort($sobran, fn ($a, $b) => substr_count($b, '/') <=> substr_count($a, '/'));
+        // todos los productos a la raíz
+        $tmpls = array_column($this->nuevo->searchReadTodo('product.template',
+            [['categ_id', '!=', $raiz], ['active', 'in', [true, false]]], ['id']), 'id');
+        $total = count($tmpls);
+        foreach (array_chunk($tmpls, 200) as $i => $lote) {
+            foreach ($this->nuevo->writeMany('product.template', [[$lote, ['categ_id' => $raiz]]]) as $e) {
+                $this->error('Pasar productos a la categoría principal: ' . $e);
+            }
+            $this->paso('Pasando los productos a la categoría principal', min($total, ($i + 1) * 200), $total);
+        }
+
+        // borrar las demás, de las más profundas a las de arriba
+        $borrar = [];
+        foreach ($cats as $c) if ($c['id'] !== $raiz) $borrar[$c['id']] = $c['complete_name'];
+        uasort($borrar, fn ($a, $b) => substr_count($b, '/') <=> substr_count($a, '/'));
         $hechos = 0;
-        foreach ($sobran as $id => $nombre) {
+        foreach ($borrar as $id => $nombreCat) {
             try {
                 $this->nuevo->call('product.category', 'unlink', [[$id]]);
                 $this->resumen['categorias_borradas']++;
             } catch (\Throwable $e) {
-                $this->error("Borrar la categoría «$nombre»: " . $e->getMessage());
+                // si ya se borró junto con su madre, no es un error
+                if ($this->nuevo->searchRead('product.category', [['id', '=', $id]], ['id'])) {
+                    $this->error("Borrar la categoría «{$nombreCat}»: " . $e->getMessage());
+                }
             }
-            $this->paso('Borrando las categorías que no están en el viejo', ++$hechos, count($sobran));
+            $this->paso('Borrando todas las categorías del nuevo', ++$hechos, count($borrar));
+        }
+    }
+
+    /** La categoría «All» de Odoo aunque la hayan renombrado: se busca por su identificador interno. */
+    private static function raizPorXmlId(OdooClient $odoo): ?int
+    {
+        try {
+            $r = $odoo->searchRead('ir.model.data',
+                [['module', '=', 'product'], ['name', '=', 'product_category_all'], ['model', '=', 'product.category']], ['res_id']);
+            return $r ? (int) $r[0]['res_id'] : null;
+        } catch (\Throwable) {
+            return null;
         }
     }
 
