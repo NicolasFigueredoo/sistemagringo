@@ -22,6 +22,7 @@ class SincronizarOdoos
     private array $resumen = [
         'categorias_creadas' => 0, 'productos_creados' => 0, 'productos_actualizados' => 0,
         'stock_ajustado' => 0, 'sin_cambios' => 0, 'errores' => 0, 'detalle_errores' => [],
+        'categorias_borradas' => 0, 'productos_archivados' => 0, 'limpio' => false,
     ];
     /** @var callable|null fn(string $paso, int $hechos, int $total) */
     private $avance;
@@ -43,7 +44,11 @@ class SincronizarOdoos
         return new self(OdooClient::desdeArray(Instancia::configSecundario()), OdooClient::desdeArray(Instancia::configPrincipal()), $avance);
     }
 
-    public function ejecutar(): array
+    /**
+     * @param bool $limpiar además borra del nuevo las categorías que no están en el viejo y archiva
+     *                     los productos del nuevo que no tienen pareja en el viejo
+     */
+    public function ejecutar(bool $limpiar = false): array
     {
         @set_time_limit(0);
         $inicio = microtime(true);
@@ -69,6 +74,11 @@ class SincronizarOdoos
         $creados = $this->crearFaltantes($pv, $pares, $mapCat);
         $this->actualizar($pv, $pn, $pares, $creados, $mapCat);
         $this->stock($pv, $pn, $pares, $creados);
+        if ($limpiar) {
+            $this->archivarSobrantes($pn, $pares);
+            $this->borrarCategoriasSobrantes($catsViejo);
+            $this->resumen['limpio'] = true;
+        }
 
         $this->paso('Guardando las listas locales');
         CatalogoLocal::guardar('sqlite_viejo', $catsViejo, array_values($pv));
@@ -381,6 +391,88 @@ class SincronizarOdoos
             }
             $hechos += array_sum(array_map('count', $grupo));
             $this->paso('Ajustando stock', $hechos, $total);
+        }
+    }
+
+    // ---------------------------------------------------------------- limpiar el nuevo
+
+    /**
+     * Archiva en el nuevo los productos que no tienen pareja en el viejo (Odoo no deja borrar los que tienen
+     * movimientos; archivados no se ven y se pueden recuperar). Se archiva la plantilla, y solo si todas
+     * sus variantes activas sobran.
+     */
+    private function archivarSobrantes(array $pn, array $pares): void
+    {
+        $emparejados = array_flip(array_values($pares));
+        $variantes = [];   // plantilla => [sobra?]
+        foreach ($pn as $id => $p) {
+            $tmpl = is_array($p['product_tmpl_id'] ?? null) ? $p['product_tmpl_id'][0] : null;
+            if ($tmpl) $variantes[$tmpl][] = !isset($emparejados[$id]);
+        }
+        $archivar = array_keys(array_filter($variantes, fn ($v) => !in_array(false, $v, true)));
+        $total = count($archivar);
+        $this->paso('Archivando los productos que no están en el viejo', 0, $total);
+        $nombres = [];
+        foreach ($pn as $p) if (is_array($p['product_tmpl_id'] ?? null)) $nombres[$p['product_tmpl_id'][0]] = $p['name'];
+
+        foreach (array_chunk($archivar, 200) as $i => $lote) {
+            $fallas = $this->nuevo->writeMany('product.template', [[$lote, ['active' => false]]]);
+            if ($fallas) {
+                // el lote entero falló por alguno: de a uno, para saber cuál
+                $sueltas = $this->nuevo->writeMany('product.template', array_map(fn ($id) => [[$id], ['active' => false]], $lote));
+                foreach ($sueltas as $k => $e) {
+                    $this->error('Archivar «' . ($nombres[$lote[$k]] ?? $lote[$k]) . '»: ' . $e);
+                }
+                $this->resumen['productos_archivados'] += count($lote) - count($sueltas);
+            } else {
+                $this->resumen['productos_archivados'] += count($lote);
+            }
+            $this->paso('Archivando los productos que no están en el viejo', min($total, ($i + 1) * 200), $total);
+        }
+    }
+
+    /**
+     * Borra del nuevo las categorías que no están en el viejo (por nombre completo). Antes pasa sus productos,
+     * también los archivados, a la categoría raíz ("All" / "Todos"): Odoo no deja borrar una categoría con productos.
+     */
+    private function borrarCategoriasSobrantes(array $catsViejo): void
+    {
+        $this->paso('Borrando las categorías que no están en el viejo');
+        $enViejo = array_flip(array_map(fn ($c) => CatalogoLocal::claveCategoria($c['complete_name']), $catsViejo));
+        $raiz = null;
+        $sobran = [];
+        foreach ($this->nuevo->searchRead('product.category', [], ['id', 'complete_name']) as $c) {
+            $clave = CatalogoLocal::claveCategoria($c['complete_name']);
+            if ($clave === '*') $raiz ??= $c['id'];
+            if (!isset($enViejo[$clave])) $sobran[$c['id']] = $c['complete_name'];
+        }
+        if (!$sobran) return;
+        unset($sobran[$raiz]);
+        if (!$raiz) {
+            $this->error('No se encontró la categoría raíz (All / Todos) del nuevo: no se borraron categorías.');
+            return;
+        }
+
+        // sus productos (activos y archivados) pasan a la raíz
+        $tmpls = array_column($this->nuevo->searchReadTodo('product.template',
+            [['categ_id', 'in', array_keys($sobran)], ['active', 'in', [true, false]]], ['id']), 'id');
+        foreach (array_chunk($tmpls, 200) as $lote) {
+            foreach ($this->nuevo->writeMany('product.template', [[$lote, ['categ_id' => $raiz]]]) as $e) {
+                $this->error('Mover productos a la categoría raíz: ' . $e);
+            }
+        }
+
+        // de las más profundas a las de arriba: cada una se borra cuando ya no tiene hijas
+        uasort($sobran, fn ($a, $b) => substr_count($b, '/') <=> substr_count($a, '/'));
+        $hechos = 0;
+        foreach ($sobran as $id => $nombre) {
+            try {
+                $this->nuevo->call('product.category', 'unlink', [[$id]]);
+                $this->resumen['categorias_borradas']++;
+            } catch (\Throwable $e) {
+                $this->error("Borrar la categoría «$nombre»: " . $e->getMessage());
+            }
+            $this->paso('Borrando las categorías que no están en el viejo', ++$hechos, count($sobran));
         }
     }
 

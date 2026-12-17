@@ -36,7 +36,7 @@ class TareaOdoos implements ShouldQueue
         $avance = fn (string $paso, int $hechos, int $total) => Progreso::avance($paso, $hechos, $total);
         try {
             $resumen = match ($this->tipo) {
-                'sincronizar' => SincronizarOdoos::crear($avance)->ejecutar(),
+                'sincronizar' => SincronizarOdoos::crear($avance)->ejecutar((bool) ($this->datos['limpiar'] ?? false)),
                 'porcentaje'  => (new PorcentajeVenta($avance))->aplicar($this->datos['porcentajes'], $this->datos['destinos'], (int) ($this->datos['redondeo'] ?? 0)),
             };
             Progreso::terminar($resumen);

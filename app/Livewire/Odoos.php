@@ -32,6 +32,8 @@ class Odoos extends Component
     public int $redondeo = 0;
     /** id corto de la categoría => % escrito */
     public array $pct = [];
+    /** "Sincronizar todo" además borra del nuevo las categorías que no están en el viejo y archiva los productos que sobran */
+    public bool $limpiarNuevo = false;
     /** id corto de la categoría => % que sube el costo */
     public array $subaCosto = [];
     /** ventana "Subir costo": categoría elegida, si también sube la venta y con qué % */
@@ -56,11 +58,13 @@ class Odoos extends Component
     {
         $this->limpiar();
         if (!$this->configurados()) return;
-        if (!Progreso::iniciar('sincronizar', 'Sincronización del Odoo viejo al nuevo')) {
+        $titulo = $this->limpiarNuevo ? 'Sincronización del Odoo viejo al nuevo (borrando lo que sobra)' : 'Sincronización del Odoo viejo al nuevo';
+        if (!Progreso::iniciar('sincronizar', $titulo)) {
             $this->error = 'Ya hay una tarea en curso: esperá a que termine.';
             return;
         }
-        self::correr(new TareaOdoos('sincronizar'));
+        self::correr(new TareaOdoos('sincronizar', ['limpiar' => $this->limpiarNuevo]));
+        $this->limpiarNuevo = false;
     }
 
     /**

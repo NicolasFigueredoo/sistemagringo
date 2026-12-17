@@ -39,10 +39,14 @@
                 <div>
                     <h2 class="card-title">Sincronizar todo</h2>
                     <p class="mt-0.5 text-sm text-slate-500">Deja el nuevo igual al viejo: crea las categorías y productos que faltan, y a los que ya están les pone el nombre, los códigos, el costo, la venta, la categoría y el stock del viejo. El viejo no se modifica.</p>
+                    <label class="mt-2.5 flex items-start gap-2 text-sm text-slate-700">
+                        <input wire:model.live="limpiarNuevo" type="checkbox" class="mt-0.5 h-4 w-4 rounded border-slate-300 text-red-600 focus:ring-red-500">
+                        <span><b class="font-medium text-red-700">Borrar del nuevo lo que no está en el viejo</b>: elimina las {{ $n($stats['solo_nuevo']) }} categorías que solo están en el nuevo (sus productos pasan a la categoría raíz) y archiva los productos del nuevo que no están en el viejo.</span>
+                    </label>
                 </div>
             </div>
             <button wire:click="sincronizarTodo" class="btn-primary btn-lg shrink-0" @disabled($enCurso)
-                    wire:confirm="Se va a copiar todo de {{ $hostViejo }} (viejo) a {{ $hostNuevo }} (nuevo): categorías, productos, nombres, códigos, costos, precios de venta y stock. Lo que hoy tiene el nuevo en esos productos se reemplaza. ¿Seguimos?">
+                    wire:confirm="Se va a copiar todo de {{ $hostViejo }} (viejo) a {{ $hostNuevo }} (nuevo): categorías, productos, nombres, códigos, costos, precios de venta y stock. Lo que hoy tiene el nuevo en esos productos se reemplaza.{{ $limpiarNuevo ? ' ADEMÁS se BORRAN del nuevo las ' . $stats['solo_nuevo'] . ' categorías que no están en el viejo y se ARCHIVAN sus productos que no están en el viejo. ¿Hiciste el respaldo del nuevo en Odoo.com?' : '' }} ¿Seguimos?">
                 <x-icon name="zap" class="h-4 w-4" /> Sincronizar todo
             </button>
         </div>
@@ -104,7 +108,8 @@
                             ['Stock ajustado', $r['stock_ajustado'], 'text-slate-900'],
                             ['Ya estaban iguales', $r['sin_cambios'], 'text-slate-500'],
                             ['Errores', $r['errores'], $r['errores'] ? 'text-red-600' : 'text-slate-500'],
-                        ]; @endphp
+                        ];
+                        if (!empty($r['limpio'])) array_splice($tiles, 5, 0, [['Categorías borradas', $r['categorias_borradas'], 'text-slate-900'], ['Productos archivados', $r['productos_archivados'], 'text-slate-900']]); @endphp
                         <div class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
                             @foreach($tiles as [$t, $v, $color])
                                 <div class="rounded-md border border-slate-200 bg-white px-3 py-2.5">
