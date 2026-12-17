@@ -153,15 +153,24 @@ class SincronizarOdoos
         }
         $clavesViejo = array_map(fn ($p) => self::claves($p), $pv);
 
+        // si la misma clave está repetida (ej. dos productos con el mismo nombre en el viejo y en el nuevo),
+        // se emparejan en orden: el 1º con el 1º, el 2º con el 2º. Si no, los repetidos se volvían a crear en cada sincronización.
         $pares = [];
         $usados = [];
         foreach ($tipos as $tipo) {
+            $grupos = [];
             foreach ($clavesViejo as $vid => $k) {
-                if (isset($pares[$vid]) || $k[$tipo] === null) continue;
-                $libres = array_values(array_filter($indice[$tipo][$k[$tipo]] ?? [], fn ($id) => !isset($usados[$id])));
-                if (count($libres) !== 1) continue;
-                $pares[$vid] = $libres[0];
-                $usados[$libres[0]] = true;
+                if (!isset($pares[$vid]) && $k[$tipo] !== null) $grupos[$k[$tipo]][] = $vid;
+            }
+            foreach ($grupos as $clave => $vids) {
+                $libres = array_values(array_filter($indice[$tipo][$clave] ?? [], fn ($id) => !isset($usados[$id])));
+                if (!$libres) continue;
+                sort($vids);
+                sort($libres);
+                foreach (array_slice($vids, 0, count($libres)) as $i => $vid) {
+                    $pares[$vid] = $libres[$i];
+                    $usados[$libres[$i]] = true;
+                }
             }
         }
         return $pares;
@@ -445,19 +454,29 @@ class SincronizarOdoos
         if (!$raiz) {
             foreach ($cats as $c) if (CatalogoLocal::claveCategoria($c['complete_name']) === '*') { $raiz = $c['id']; break; }
         }
-        if (!$raiz) {
-            $this->error('No se encontró la categoría principal («All») del nuevo: no se borraron categorías.');
-            return;
+        // la principal del viejo: por su identificador interno, o la que se llama «All» / «Todos»
+        $raizViejo = self::raizPorXmlId($this->viejo);
+        $catsViejo = $this->viejo->searchRead('product.category', [], ['id', 'name', 'complete_name']);
+        $nombre = null;
+        foreach ($catsViejo as $c) {
+            if ($raizViejo ? $c['id'] === $raizViejo : CatalogoLocal::claveCategoria($c['complete_name']) === '*') { $nombre = $c['name']; break; }
         }
 
-        // la raíz se llama igual que la del viejo y queda arriba de todo
-        $raizViejo = self::raizPorXmlId($this->viejo);
-        $nombre = null;
-        if ($raizViejo) $nombre = $this->viejo->searchRead('product.category', [['id', '=', $raizViejo]], ['name'])[0]['name'] ?? null;
-        try {
-            $this->nuevo->call('product.category', 'write', [[$raiz], array_filter(['name' => $nombre, 'parent_id' => false], fn ($v) => $v !== null)]);
-        } catch (\Throwable $e) {
-            $this->error('Renombrar la categoría principal del nuevo: ' . $e->getMessage());
+        if (!$raiz) {
+            // no hay «All» en el nuevo (la borraron o no se puede leer): se crea una con el nombre de la del viejo
+            try {
+                $raiz = $this->nuevo->crear('product.category', [['name' => $nombre ?? 'All']])[0];
+            } catch (\Throwable $e) {
+                $this->error('Crear la categoría principal del nuevo: ' . $e->getMessage() . ' — no se borraron categorías.');
+                return;
+            }
+        } else {
+            // la principal se llama igual que la del viejo y queda arriba de todo
+            try {
+                $this->nuevo->call('product.category', 'write', [[$raiz], array_filter(['name' => $nombre, 'parent_id' => false], fn ($v) => $v !== null)]);
+            } catch (\Throwable $e) {
+                $this->error('Renombrar la categoría principal del nuevo: ' . $e->getMessage());
+            }
         }
 
         // todos los productos a la raíz
