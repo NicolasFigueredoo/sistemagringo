@@ -8,6 +8,7 @@ use App\Services\DescargaLista;
 use App\Services\LectorLista;
 use App\Services\LectorListaIA;
 use App\Services\LectorSysvent;
+use App\Services\ListaAutomatica;
 use App\Services\OdooClient;
 use App\Services\Precios;
 use App\Services\Procesador;
@@ -27,6 +28,7 @@ class SubirLista extends Component
     public $archivo;
     // lista bajada de la web del proveedor (en vez de subir el archivo)
     public string $listaUrl = '';
+    public bool $listaAutomatica = false;   // bajarla sola todas las mañanas
     #[Locked] public ?array $descargada = null;   // ruta, ext, nombre
     public $proveedorId = '';
     public string $nuevoProveedor = '';
@@ -64,10 +66,12 @@ class SubirLista extends Component
 
     public function updatedProveedorId(): void
     {
+        $this->listaAutomatica = false;
         if ($p = Proveedor::find($this->proveedorId)) {
             $this->descuento = $p->descuento_texto ?: rtrim(rtrim((string) $p->descuento, '0'), '.');
             $this->ivaIncluido = (bool) $p->iva_incluido;
             $this->listaUrl = (string) $p->lista_url;
+            $this->listaAutomatica = (bool) $p->lista_automatica;
             if ($this->preview && $p->col_precio !== null) {
                 $this->columnas = $p->only(['fila_inicio', 'col_barcode', 'col_codigo', 'col_nombre', 'col_precio', 'col_cantidad']);
             }
@@ -274,6 +278,7 @@ class SubirLista extends Component
             'descuento'       => $descuento,
             'descuento_texto' => $descuentoTexto,
             'iva_incluido' => $this->ivaIncluido,
+            'lista_automatica' => $this->listaAutomatica && ($this->descargada || $prov->lista_url),
         ] + ($this->descargada ? ['lista_url' => trim($this->listaUrl)] : []));
 
         try {
@@ -305,6 +310,9 @@ class SubirLista extends Component
             return;
         }
 
+        // esta lista ya está en Revisar: mañana no se arma otra igual
+        if ($this->descargada) $prov->update(['lista_firma' => ListaAutomatica::firma($f['ruta'], $f['ext']), 'lista_revisada_at' => now(), 'lista_error' => null]);
+
         return $this->redirectRoute('revisar', $carga, navigate: false);
     }
 
@@ -312,6 +320,7 @@ class SubirLista extends Component
     {
         return view('livewire.subir-lista', [
             'proveedores'      => Proveedor::orderByRaw('LOWER(nombre)')->get(['id', 'nombre']),
+            'proveedorElegido' => Proveedor::find($this->proveedorId),
             'catalogo'         => OdooProducto::count(),
             'catalogoFecha'    => OdooProducto::max('updated_at'),
         ]);

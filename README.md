@@ -53,7 +53,7 @@ php artisan odoo:sincronizar
 ```
 
 - **php.ini:** `upload_max_filesize=50M`, `post_max_size=55M`, `max_execution_time=300`. La lista de Ferriplast pesa 2,7 MB y el límite por defecto es de 2 MB.
-- **Cron**, para que el catálogo se sincronice solo cada mañana:
+- **Cron**, para que el catálogo se sincronice solo cada mañana y se bajen las listas marcadas como automáticas (`listas:traer`, 9:30 de Argentina):
   ```
   * * * * * cd /ruta/proyecto && php artisan schedule:run >> /dev/null 2>&1
   ```

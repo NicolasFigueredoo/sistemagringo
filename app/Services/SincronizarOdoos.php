@@ -12,6 +12,7 @@ use RuntimeException;
  *     y a los que ya están les pisa nombre, códigos, costo, precio de venta y categoría con los del viejo
  *  3. stock: el disponible de cada producto queda igual al del viejo (ajuste de inventario)
  *  4. guarda los dos catálogos en las bases locales
+ *  5. copia proveedores, códigos de proveedor, asociaciones y % de categorías (CopiarDatos)
  * Todo en lotes y en paralelo. Nunca escribe en el Odoo viejo.
  */
 class SincronizarOdoos
@@ -91,6 +92,13 @@ class SincronizarOdoos
         $this->paso('Guardando las listas locales');
         CatalogoLocal::guardar('sqlite_viejo', $catsViejo, array_values($pv));
         CatalogoLocal::actualizar($this->nuevo, Instancia::conexionPrincipal());
+
+        $this->paso('Copiando proveedores, códigos y asociaciones');
+        $datos = (new CopiarDatos($this->viejo, $this->nuevo, $pares))->ejecutar();
+        foreach ($datos['errores'] as $e) $this->error($e);
+        $this->resumen['proveedores_copiados'] = $datos['proveedores'];
+        $this->resumen['codigos_copiados'] = $datos['codigos'];
+        $this->resumen['asociaciones_copiadas'] = $datos['asociaciones'];
 
         $this->resumen['segundos'] = (int) round(microtime(true) - $inicio);
         $this->resumen['productos_viejo'] = count($pv);

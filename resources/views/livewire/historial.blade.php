@@ -28,7 +28,7 @@
             @forelse($cargas as $c)
                 <tr wire:key="c-{{ $c->id }}">
                     <td class="!align-middle">
-                        <div class="font-medium text-slate-900">{{ $c->titulo }}</div>
+                        <div class="font-medium text-slate-900">{{ $c->titulo }}@if($c->automatica_at) <span class="badge-blue">Automática</span>@endif</div>
                         <div class="max-w-xs truncate text-xs text-slate-500 max-md:max-w-full">{{ $c->archivo }}</div>
                     </td>
                     <td class="td-half !align-middle whitespace-nowrap text-slate-600" data-label="Fecha">{{ $c->created_at->format('d/m/Y H:i') }}</td>

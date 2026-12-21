@@ -65,6 +65,15 @@
                 @else
                     <p class="mt-1 text-xs text-slate-500">La dirección se guarda en el proveedor para la próxima.</p>
                 @endif
+                <label class="mt-2 flex items-start gap-2 text-sm text-slate-700">
+                    <input wire:model="listaAutomatica" type="checkbox" class="mt-0.5 h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500">
+                    <span>Traerla sola todas las mañanas y, si cambió, dejarla en el Historial para revisar. <span class="text-slate-500">Se guarda al procesar la lista; no actualiza Odoo hasta que la confirmes.</span></span>
+                </label>
+                @if($proveedorElegido?->lista_automatica && $proveedorElegido->lista_revisada_at)
+                    <p class="mt-1 text-xs {{ $proveedorElegido->lista_error ? 'text-red-600' : 'text-slate-500' }}">
+                        Última vez: {{ $proveedorElegido->lista_revisada_at->timezone('America/Argentina/Buenos_Aires')->format('d/m H:i') }}{{ $proveedorElegido->lista_error ? ' · ' . $proveedorElegido->lista_error : '' }}
+                    </p>
+                @endif
             </div>
         </div>
     </section>
