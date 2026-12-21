@@ -29,6 +29,8 @@ class SincronizarOdoos
     private array $tipoCamposViejo = [];
     private array $tipoCamposNuevo = [];
     private array $barcodesNuevo = [];
+    /** Los dos Odoo tienen el campo NCM (se usa como segundo código): se copia. */
+    private bool $copiarNcm = false;
 
     public function __construct(private OdooClient $viejo, private OdooClient $nuevo, ?callable $avance = null)
     {
@@ -58,6 +60,12 @@ class SincronizarOdoos
         $this->nuevo->uid();
         $this->tipoCamposViejo = $this->viejo->camposExistentes('product.product', ['type', 'is_storable', 'detailed_type', 'tracking']);
         $this->tipoCamposNuevo = $this->nuevo->camposExistentes('product.product', ['type', 'is_storable', 'detailed_type', 'tracking']);
+
+        // el campo NCM es de la localización argentina: puede faltar en alguno de los dos
+        $ncmViejo = in_array(OdooClient::CAMPO_NCM, $this->viejo->camposProducto(), true);
+        $ncmNuevo = in_array(OdooClient::CAMPO_NCM, $this->nuevo->camposProducto(), true);
+        $this->copiarNcm = $ncmViejo && $ncmNuevo;
+        if ($ncmViejo && !$ncmNuevo) $this->error('El Odoo nuevo no tiene el campo NCM (falta instalar la localización argentina): el segundo código de los productos no se copió.');
 
         if ($limpiar) $this->vaciarCategorias();
         $this->paso('Categorías');
@@ -262,6 +270,7 @@ class SincronizarOdoos
             'default_code'   => $p['default_code'] ?: null,
             'barcode'        => $barcode ?: null,
             'uom_id'         => $uom,
+            OdooClient::CAMPO_NCM => $this->copiarNcm ? CatalogoLocal::ncm($p) : null,
         ], fn ($v) => $v !== null) + $this->valoresTipo($this->tipo($p));
     }
 
@@ -303,6 +312,9 @@ class SincronizarOdoos
             // el nuevo queda igual al viejo: nombre y códigos también se pisan
             if (trim((string) $v['name']) !== trim((string) $n['name'])) $cambios['name'] = $v['name'];
             if ((string) ($v['default_code'] ?: '') !== (string) ($n['default_code'] ?: '')) $cambios['default_code'] = $v['default_code'] ?: false;
+            // si el viejo no tiene NCM se deja el del nuevo
+            $ncm = $this->copiarNcm ? CatalogoLocal::ncm($v) : null;
+            if ($ncm !== null && $ncm !== CatalogoLocal::ncm($n)) $cambios[OdooClient::CAMPO_NCM] = $ncm;
             $bc = trim((string) ($v['barcode'] ?: ''));
             $bcNuevo = trim((string) ($n['barcode'] ?: ''));
             if ($bc !== $bcNuevo) {
