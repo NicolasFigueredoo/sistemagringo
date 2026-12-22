@@ -48,13 +48,14 @@ class CatalogoLocal
                     'barcode'         => ($p['barcode'] ?? false) ?: null,
                     'default_code'    => ($p['default_code'] ?? false) ?: null,
                     'ncm'             => self::ncm($p),
+                    'en_pos'          => self::enPos($p),
                     'costo'           => $p['standard_price'] ?? 0,
                     'precio'          => $p['list_price'] ?? 0,
                     'categ_id'        => $m2o($p['categ_id'] ?? null),
                     'product_tmpl_id' => $m2o($p['product_tmpl_id'] ?? null),
                     'created_at'      => $ahora,
                     'updated_at'      => $ahora,
-                ], $chunk), ['id'], ['nombre', 'nombre_norm', 'barcode', 'default_code', 'ncm', 'costo', 'precio', 'categ_id', 'product_tmpl_id', 'updated_at']);
+                ], $chunk), ['id'], ['nombre', 'nombre_norm', 'barcode', 'default_code', 'ncm', 'en_pos', 'costo', 'precio', 'categ_id', 'product_tmpl_id', 'updated_at']);
             }
             if ($prods) {
                 // whereNotIn con miles de ids supera el límite de SQLite: se borran los que no vinieron, de a tandas
@@ -63,6 +64,12 @@ class CatalogoLocal
                 foreach (array_chunk($sobran, 500) as $ids) $db->table('odoo_productos')->whereIn('id', $ids)->delete();
             }
         });
+    }
+
+    /** Está en el Punto de venta de Odoo; null si ese Odoo no tiene el campo. */
+    public static function enPos(array $p): ?bool
+    {
+        return array_key_exists(OdooClient::CAMPO_POS, $p) ? (bool) $p[OdooClient::CAMPO_POS] : null;
     }
 
     /** NCM leído de Odoo (se usa como segundo código), o null. */

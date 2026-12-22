@@ -60,7 +60,7 @@ class Odoos extends Component
         if (!$this->configurados()) return;
         // ya se trabaja en el nuevo: copiar del viejo pisaría los costos, precios y stock cargados desde el cambio
         if (!Instancia::trabajaEnViejo()) {
-            $this->error = 'Ya estás trabajando con el Odoo nuevo: sincronizar pisaría sus precios y su stock con los del viejo. Si de verdad lo necesitás, primero poné ODOO_TRABAJAR_EN=viejo en el .env.';
+            $this->error = 'Ya estás trabajando con el Odoo nuevo: sincronizar pisaría sus precios y su stock con los del viejo. Si de verdad lo necesitás, primero elegí "Viejo" arriba, a la derecha.';
             return;
         }
         $titulo = $this->limpiarNuevo ? 'Sincronización del Odoo viejo al nuevo (borrando lo que sobra)' : 'Sincronización del Odoo viejo al nuevo';

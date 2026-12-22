@@ -265,12 +265,15 @@ class OdooClient
     /** Campo NCM de la localización argentina: se usa como segundo código del producto. */
     public const CAMPO_NCM = 'l10n_ar_ncm_code';
 
+    /** Tilde "Punto de venta" del producto: las listas de proveedores solo toman los que lo tienen. */
+    public const CAMPO_POS = 'available_in_pos';
+
     private ?array $camposProducto = null;
 
-    /** Campos de product.product para el catálogo local; el NCM solo si este Odoo lo tiene. */
+    /** Campos de product.product para el catálogo local; el NCM y el Punto de venta solo si este Odoo los tiene. */
     public function camposProducto(): array
     {
-        return $this->camposProducto ??= array_merge(CatalogoLocal::CAMPOS_PRODUCTO, $this->camposExistentes('product.product', [self::CAMPO_NCM]));
+        return $this->camposProducto ??= array_merge(CatalogoLocal::CAMPOS_PRODUCTO, $this->camposExistentes('product.product', [self::CAMPO_NCM, self::CAMPO_POS]));
     }
 
     public function read(string $model, array $ids, array $fields): array

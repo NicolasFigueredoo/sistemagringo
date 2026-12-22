@@ -52,6 +52,12 @@ class SubirLista extends Component
     public ?string $error = null;
     public ?string $aviso = null;
 
+    public function mount(): void
+    {
+        // p. ej. "Ahora estás trabajando con el Odoo nuevo" (selector de arriba)
+        $this->aviso = session('aviso');
+    }
+
     /** Se llama al abrir la página (wire:init): refresca proveedores de Odoo sin bloquear la carga. */
     public function cargarProveedores(): void
     {
@@ -274,15 +280,16 @@ class SubirLista extends Component
         $descuento = Precios::descuento($this->descuento) ?? 0;
         $descuentoTexto = Precios::textoDescuento($this->descuento);
 
-        $prov->update($cols + [
-            'descuento'       => $descuento,
-            'descuento_texto' => $descuentoTexto,
-            'iva_incluido' => $this->ivaIncluido,
-            'lista_automatica' => $this->listaAutomatica && ($this->descargada || $prov->lista_url),
-        ] + ($this->descargada ? ['lista_url' => trim($this->listaUrl)] : []));
-
         try {
-            $carga = (new Procesador(OdooClient::desdeConfig()))->crearCarga(
+            $prov->update($cols + [
+                'descuento'       => $descuento,
+                'descuento_texto' => $descuentoTexto,
+                'iva_incluido' => $this->ivaIncluido,
+                'lista_automatica' => $this->listaAutomatica && ($this->descargada || $prov->lista_url),
+            ] + ($this->descargada ? ['lista_url' => trim($this->listaUrl)] : []));
+
+            $proc = new Procesador(OdooClient::desdeConfig());
+            $carga = $proc->crearCarga(
                 $prov,
                 $f['ruta'],
                 $f['ext'],
@@ -300,7 +307,9 @@ class SubirLista extends Component
             );
         } catch (\Throwable $e) {
             report($e);
-            $this->error = 'Error al procesar: ' . $e->getMessage();
+            $this->error = str_contains($e->getMessage(), 'no such column')
+                ? 'Falta actualizar la base de datos: corré «php artisan migrate --force» en el servidor. (' . mb_substr($e->getMessage(), 0, 120) . ')'
+                : 'Error al procesar: ' . $e->getMessage();
             return;
         }
 
@@ -312,6 +321,10 @@ class SubirLista extends Component
 
         // esta lista ya está en Revisar: mañana no se arma otra igual
         if ($this->descargada) $prov->update(['lista_firma' => ListaAutomatica::firma($f['ruta'], $f['ext']), 'lista_revisada_at' => now(), 'lista_error' => null]);
+
+        if ($proc->fueraDePos) {
+            session()->flash('aviso', "No se tomaron {$proc->fueraDePos} productos de la lista: están en Odoo pero no en el Punto de venta.");
+        }
 
         return $this->redirectRoute('revisar', $carga, navigate: false);
     }

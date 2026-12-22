@@ -26,6 +26,9 @@ class Procesador
     private ?OtroOdoo $otro = null;
     private bool $otroListo = false;
 
+    /** Renglones de la última lista que no se tomaron: su producto está en Odoo pero no en el Punto de venta. */
+    public int $fueraDePos = 0;
+
     /** El otro Odoo (viejo si se trabaja en el nuevo y al revés), o null si no está configurado. */
     public function otro(): ?OtroOdoo
     {
@@ -86,6 +89,7 @@ class Procesador
                     'barcode'      => $p['barcode'] ?: null,
                     'default_code' => $p['default_code'] ?: null,
                     'ncm'          => CatalogoLocal::ncm($p),
+                    'en_pos'       => CatalogoLocal::enPos($p),
                     'costo'        => $p['standard_price'] ?? 0,
                     'precio'       => $p['list_price'] ?? 0,
                     'categ_id'     => is_array($p['categ_id']) ? $p['categ_id'][0] : null,   // many2one = [id, nombre]
@@ -96,7 +100,7 @@ class Procesador
             }
             DB::transaction(function () use ($datos) {
                 foreach (array_chunk($datos, 500) as $chunk) {
-                    OdooProducto::upsert($chunk, ['id'], ['nombre', 'nombre_norm', 'barcode', 'default_code', 'ncm', 'costo', 'precio', 'categ_id', 'product_tmpl_id', 'updated_at']);
+                    OdooProducto::upsert($chunk, ['id'], ['nombre', 'nombre_norm', 'barcode', 'default_code', 'ncm', 'en_pos', 'costo', 'precio', 'categ_id', 'product_tmpl_id', 'updated_at']);
                 }
             });
 
@@ -293,14 +297,22 @@ class Procesador
      */
     private function armarCarga(Proveedor $prov, array $renglones, array $datosCarga): Carga
     {
+        // catálogo entero + miles de renglones: más de 100 MB, y el límite del hosting puede ser 128
+        @ini_set('memory_limit', '2048M');
         $mapeos = array_map('intval', Mapeo::where('proveedor_id', $prov->id)->pluck('odoo_product_id', 'clave')->all());
         // códigos del proveedor en Odoo; si no se sabe qué contacto de Odoo es, los de todos (hay que confirmarlos)
         $codigosProv = CodigoProveedor::query()->select('codigo', 'product_id')
             ->when($prov->odoo_partner_id, fn ($q) => $q->where('partner_id', $prov->odoo_partner_id))
             ->toBase()->get();
-        $matcher = new Matcher(
+        // las listas solo toman productos del Punto de venta; las facturas, todos (hay que sumarles el stock igual)
+        $esLista = ($datosCarga['tipo'] ?? 'lista') === 'lista';
+        if ($esLista && !OdooProducto::enPos()->exists()) {
+            throw new \RuntimeException('Ningún producto de Odoo está marcado como "Punto de venta": no hay nada para actualizar con la lista.');
+        }
+        $this->fueraDePos = 0;
+        $armar = fn ($catalogo) => new Matcher(
             // costo y categoría: para cruzar por tipo + medida y desempatar por precio (la categoría suele decir la marca)
-            OdooProducto::query()->leftJoin('categorias', 'categorias.id', '=', 'odoo_productos.categ_id')
+            $catalogo->leftJoin('categorias', 'categorias.id', '=', 'odoo_productos.categ_id')
                 ->select('odoo_productos.id', 'odoo_productos.nombre', 'odoo_productos.barcode', 'odoo_productos.default_code', 'odoo_productos.ncm',
                     'odoo_productos.costo', 'categorias.nombre as categoria')
                 ->toBase()->cursor(),
@@ -308,8 +320,11 @@ class Procesador
             $codigosProv,
             (bool) $prov->odoo_partner_id
         );
+        $matcher = $armar($esLista ? OdooProducto::enPos() : OdooProducto::query());
+        // los que están en Odoo pero no en el Punto de venta: su renglón se saltea, para que no aparezca como "no encontrado" y se cree repetido
+        $matcherFuera = $esLista && OdooProducto::where('en_pos', false)->exists() ? $armar(OdooProducto::where('en_pos', false)) : null;
 
-        $carga = DB::transaction(function () use ($prov, $renglones, $datosCarga, $matcher) {
+        $carga = DB::transaction(function () use ($prov, $renglones, $datosCarga, $matcher, $matcherFuera) {
             $carga = Carga::create([
                 'proveedor_id' => $prov->id,
                 'archivo'      => $datosCarga['archivo'],
@@ -338,9 +353,18 @@ class Procesador
                 $sinCotizacion = $moneda && $moneda !== 'ARS' && !(float) ($datosCarga[$moneda === 'USD' ? 'cotizacion_dolar' : 'cotizacion_euro'] ?? 0);
                 // costo aproximado (descuento general, sin IVA) para comparar con el costo de Odoo
                 $costo = $sinCotizacion ? null : Precios::costo((float) $precio, (float) $carga->descuento, (bool) $carga->iva_incluido, (bool) $carga->agregar_iva);
-                $m = $sysvent
-                    ? $matcher->buscarSysvent((string) $codigo, $r['descripcion'], $r['fabricante'], $r['rubro'], $datosCarga['marca'] ?? null)
-                    : $matcher->buscar($barcode, $codigo, $nombre, $r['extras'], $costo);
+                $buscar = fn (Matcher $en) => $sysvent
+                    ? $en->buscarSysvent((string) $codigo, $r['descripcion'], $r['fabricante'], $r['rubro'], $datosCarga['marca'] ?? null)
+                    : $en->buscar($barcode, $codigo, $nombre, $r['extras'], $costo);
+                $m = $buscar($matcher);
+                if ($matcherFuera && in_array($m['match'], ['ninguno', 'parecido', 'nombre'], true)) {
+                    $f = $buscar($matcherFuera)['match'];
+                    // uno de nombre idéntico o de código a confirmar del Punto de venta solo cede ante una coincidencia segura de afuera
+                    if (in_array($f, ['barcode', 'mapeo', 'codigo'], true) || ($f === 'nombre' && $m['match'] !== 'nombre')) {
+                        $this->fueraDePos++;
+                        continue;
+                    }
+                }
 
                 $items[] = [
                     'carga_id'        => $carga->id,

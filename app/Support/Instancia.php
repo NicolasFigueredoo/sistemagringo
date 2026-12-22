@@ -31,10 +31,31 @@ class Instancia
         DB::setDefaultConnection($viejo ? 'sqlite_viejo' : $principal);
     }
 
-    /** Las pantallas de siempre trabajan contra el Odoo viejo (ODOO_TRABAJAR_EN=viejo). */
+    /**
+     * Las pantallas de siempre trabajan contra el Odoo viejo. Manda lo elegido con el selector de arriba
+     * (guardado en un archivo, así lo ven también la cola y las tareas programadas); si nunca se eligió, ODOO_TRABAJAR_EN.
+     */
     public static function trabajaEnViejo(): bool
     {
+        $f = self::archivoEleccion();
+        if (is_file($f)) {
+            $v = trim((string) @file_get_contents($f));
+            if ($v === 'viejo' || $v === 'nuevo') return $v === 'viejo';
+        }
         return (self::base()['trabajar_en'] ?? 'viejo') === 'viejo';
+    }
+
+    /** Selector de arriba: deja elegido para todos con qué Odoo se trabaja. */
+    public static function elegir(bool $viejo): void
+    {
+        $f = self::archivoEleccion();
+        if (!is_dir(dirname($f))) mkdir(dirname($f), 0775, true);
+        file_put_contents($f, $viejo ? 'viejo' : 'nuevo', LOCK_EX);
+    }
+
+    private static function archivoEleccion(): string
+    {
+        return storage_path('app/odoo_trabajar_en.txt');
     }
 
     /** Deja elegido el Odoo con el que se trabaja (el de ODOO_TRABAJAR_EN). */

@@ -451,7 +451,8 @@ class RevisarCarga extends Component
         if (mb_strlen($txt) < 2) return [];
 
         // por nombre, código de barras, referencia interna o código de cualquier proveedor
-        $q = OdooProducto::query()->where(function ($w) use ($txt) {
+        // en las listas, solo productos del Punto de venta
+        $q = OdooProducto::query()->when(!$this->carga->es_factura, fn ($w) => $w->enPos())->where(function ($w) use ($txt) {
             if ($tokens = Matcher::tokens(Matcher::normalizar($txt))) {
                 $w->where(function ($n) use ($tokens) {
                     foreach ($tokens as $t) $n->where('nombre_norm', 'like', '%' . $t . '%');

@@ -32,6 +32,8 @@ class SincronizarOdoos
     private array $barcodesNuevo = [];
     /** Los dos Odoo tienen el campo NCM (se usa como segundo código): se copia. */
     private bool $copiarNcm = false;
+    /** Los dos Odoo tienen Punto de venta: se copia qué productos están en él. */
+    private bool $copiarPos = false;
 
     public function __construct(private OdooClient $viejo, private OdooClient $nuevo, ?callable $avance = null)
     {
@@ -66,6 +68,9 @@ class SincronizarOdoos
         $ncmViejo = in_array(OdooClient::CAMPO_NCM, $this->viejo->camposProducto(), true);
         $ncmNuevo = in_array(OdooClient::CAMPO_NCM, $this->nuevo->camposProducto(), true);
         $this->copiarNcm = $ncmViejo && $ncmNuevo;
+        $posViejo = in_array(OdooClient::CAMPO_POS, $this->viejo->camposProducto(), true);
+        $this->copiarPos = $posViejo && in_array(OdooClient::CAMPO_POS, $this->nuevo->camposProducto(), true);
+        if ($posViejo && !$this->copiarPos) $this->error('El Odoo nuevo no tiene instalado el Punto de venta: no se copió qué productos están en él.');
         if ($ncmViejo && !$ncmNuevo) $this->error('El Odoo nuevo no tiene el campo NCM (falta instalar la localización argentina): el segundo código de los productos no se copió.');
 
         if ($limpiar) $this->vaciarCategorias();
@@ -279,6 +284,7 @@ class SincronizarOdoos
             'barcode'        => $barcode ?: null,
             'uom_id'         => $uom,
             OdooClient::CAMPO_NCM => $this->copiarNcm ? CatalogoLocal::ncm($p) : null,
+            OdooClient::CAMPO_POS => $this->copiarPos ? CatalogoLocal::enPos($p) : null,
         ], fn ($v) => $v !== null) + $this->valoresTipo($this->tipo($p));
     }
 
@@ -323,6 +329,7 @@ class SincronizarOdoos
             // si el viejo no tiene NCM se deja el del nuevo
             $ncm = $this->copiarNcm ? CatalogoLocal::ncm($v) : null;
             if ($ncm !== null && $ncm !== CatalogoLocal::ncm($n)) $cambios[OdooClient::CAMPO_NCM] = $ncm;
+            if ($this->copiarPos && CatalogoLocal::enPos($v) !== CatalogoLocal::enPos($n)) $cambios[OdooClient::CAMPO_POS] = CatalogoLocal::enPos($v);
             $bc = trim((string) ($v['barcode'] ?: ''));
             $bcNuevo = trim((string) ($n['barcode'] ?: ''));
             if ($bc !== $bcNuevo) {

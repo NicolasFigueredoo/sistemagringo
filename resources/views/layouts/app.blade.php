@@ -52,6 +52,9 @@
             </div>
 
             @auth
+                @unless($viejo)
+                    @include('partials.selector-odoo', ['clase' => 'hidden sm:flex'])
+                @endunless
                 <div class="flex items-center gap-1 sm:gap-3">
                     <div class="hidden text-right md:block">
                         <div class="text-sm font-medium leading-tight text-slate-900">{{ auth()->user()->name }}</div>
@@ -86,6 +89,12 @@
                 @endforeach
             </nav>
             @auth
+                @unless($viejo)
+                    <div class="flex items-center justify-between gap-3 border-t border-slate-100 px-6 py-3 sm:hidden">
+                        <span class="text-sm text-slate-500">Trabajar en</span>
+                        @include('partials.selector-odoo', ['clase' => 'flex'])
+                    </div>
+                @endunless
                 <div class="flex items-center justify-between gap-3 border-t border-slate-100 px-6 py-3">
                     <div class="min-w-0">
                         <div class="truncate text-sm font-medium text-slate-900">{{ auth()->user()->name }}</div>

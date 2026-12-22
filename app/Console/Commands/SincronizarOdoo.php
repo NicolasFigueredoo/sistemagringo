@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Models\OdooProducto;
 use App\Services\OdooClient;
 use App\Services\Procesador;
 use App\Support\Instancia;
@@ -24,6 +25,8 @@ class SincronizarOdoo extends Command
             fn ($total) => $this->line("  $total productos...")
         );
         $this->info("Catálogo sincronizado: $n productos.");
+        $fuera = OdooProducto::where('en_pos', false)->count();
+        $this->line('En el Punto de venta: ' . (OdooProducto::count() - $fuera) . " · fuera: $fuera (las listas no los toman)");
         return self::SUCCESS;
     }
 }

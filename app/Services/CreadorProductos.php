@@ -99,6 +99,8 @@ class CreadorProductos
             'default_code'   => $guardar === 'referencia' ? $it->codigo : ($modelo?->default_code ?: null),
             'barcode'        => $barcode,
         ], fn ($v) => $v !== null) + $c->camposAlmacenable();
+        // si no queda en el Punto de venta, la próxima lista no lo tomaría
+        if (in_array(OdooClient::CAMPO_POS, $c->camposProducto(), true)) $valores[OdooClient::CAMPO_POS] = true;
 
         try {
             $id = $c->call('product.product', 'create', [$valores]);
@@ -128,6 +130,7 @@ class CreadorProductos
             'nombre_norm'     => mb_substr(Matcher::normalizar($nombre), 0, 250),
             'barcode'         => ($p['barcode'] ?? false) ?: null,
             'default_code'    => ($p['default_code'] ?? false) ?: null,
+            'en_pos'          => true,
             'costo'           => (float) $it->costo_nuevo,
             'precio'          => (float) $it->precio_nuevo,
             'categ_id'        => $categId,
