@@ -110,7 +110,12 @@ class Instancia
     /** El otro Odoo está configurado (usuario y API key) y tiene su base local. */
     public static function hayOtro(): bool
     {
-        if (self::nuevoPausado()) return false;
+        return !self::nuevoPausado() && self::otroConfigurado();
+    }
+
+    /** El otro Odoo tiene usuario, API key y base local, aunque las pantallas /viejo estén en pausa (Historial → pasar al otro). */
+    public static function otroConfigurado(): bool
+    {
         $c = self::configOtro();
         if (empty($c['user']) || empty($c['api_key'])) return false;
         $db = config('database.connections.' . self::conexionOtra() . '.database');

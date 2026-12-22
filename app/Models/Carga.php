@@ -15,6 +15,7 @@ class Carga extends Model
         'aplicada_at'  => 'datetime',
         'deshecha_at'  => 'datetime',
         'automatica_at' => 'datetime',
+        'otro_at'      => 'datetime',
     ];
 
     public function proveedor() { return $this->belongsTo(Proveedor::class); }

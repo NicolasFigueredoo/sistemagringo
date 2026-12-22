@@ -32,6 +32,12 @@ class OtroOdoo
         return Instancia::hayOtro() ? new self(Instancia::conexionOtra(), Instancia::configOtro()) : null;
     }
 
+    /** Para pasar una carga del historial al otro Odoo: vale aunque las pantallas /viejo estén en pausa. */
+    public static function paraPasar(): ?self
+    {
+        return Instancia::otroConfigurado() ? new self(Instancia::conexionOtra(), Instancia::configOtro()) : null;
+    }
+
     public function nombre(): string
     {
         return Instancia::nombreOtro();

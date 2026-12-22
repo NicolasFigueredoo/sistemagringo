@@ -1055,11 +1055,14 @@ class Procesador
         $campos = $items->mapWithKeys(fn ($it) => [$it->id => $this->camposOdoo($carga, $it->costo_anterior, $it->precio_anterior)])->all();
         $errores = $this->escribir($items, $campos);
 
-        if ($carga->es_factura && $this->otro()) {
+        // lo que se escribió en el otro Odoo (factura en los dos, o "Pasar al otro Odoo" del historial) también vuelve atrás
+        $enOtro = $carga->items()->where(fn ($q) => $q->where('otro_aplicado', true)->orWhere('otro_stock_aplicado', true))->exists();
+        $otro = $enOtro ? ($this->otro() ?? OtroOdoo::paraPasar()) : null;
+        if ($otro) {
             try {
-                $errores += array_map(fn ($e) => $this->otro()->nombre() . ': ' . $e, $this->otro()->deshacer($carga));
+                $errores += array_map(fn ($e) => $otro->nombre() . ': ' . $e, $otro->deshacer($carga));
             } catch (\Throwable $e) {
-                $errores[0] = $this->otro()->nombre() . ': ' . $e->getMessage();
+                $errores[0] = $otro->nombre() . ': ' . $e->getMessage();
             }
         }
 
